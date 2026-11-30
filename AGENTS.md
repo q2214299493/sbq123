@@ -6,6 +6,10 @@ For changes to the dual-role release, begin with [project context](SBQ123_AGENT_
 
 # Project Rules for Codex
 
+## Research Agent design
+
+Apply the [long-term Research Agent design principles](docs/decisions/research_agent_design.md) when planning Agent capabilities and evaluating research claims.
+
 ## Minimal Startup
 
 1. Read `tasks/current_task.md`.

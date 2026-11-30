@@ -13,6 +13,10 @@ governance: docs/DOCUMENT_GOVERNANCE.md
 
 # Decisions Log
 
+## 2026-11-30 — Adopt the research Agent design principles
+
+The [design decision](decisions/research_agent_design.md) sets the initial Supervisor role and defines the comparisons required for research claims.
+
 ## 2026-09-05 - Add Sella to the current MatRIS candidate loop
 
 - User requested Sella integration and comparison with the current workflow.
