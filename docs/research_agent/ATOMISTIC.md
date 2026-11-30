@@ -42,3 +42,29 @@ Inspect `director.json` for the handoff, `result.json` for the specification, cr
 The local example binds the relaxed 45-atom slab from job 9557161 (SHA-256 `3337ad4e89a2719551035fadbd5082a60c12cafcadc14748d8b48a198379109d`), the existing reviewed CO plan and the three step-12A Registry receipts. It reproduces the historical C-bound top, short-bridge and long-bridge starting hypotheses. The example reuses that reviewed local selection. It performs no new literature search or minimum-energy ranking. Geometry alone leaves the operating active phase, coverage, surface termination, relaxed site identity and dissociation pathway open.
 
 For independent scientific review, given this clean-slab reference and the three registered precursor motifs, which condition-matched evidence would distinguish a reacting precursor from a starting geometry that migrates during relaxation? The current return package supplies the geometry comparisons and lacks the matched endpoint, connectivity and transition-state evidence needed to answer that question.
+
+## Qualifying an existing adsorption geometry
+
+Run `python -I -m sbq123.common.research_agent qualify-atomistic` in the installed common + MKM/ASE environment. Supply `--db SESSION --parent-run RUN --assignment ASSIGNMENT --registry REGISTRY --files RAW_ROOT --purpose relaxed_adsorption_geometry` and either `--script FILE` or `--model-config FILE`. The local operator selects the Registry and the purpose. RAW_ROOT contains one directory per planned site with INCAR, KPOINTS, OSZICAR, OUTCAR and CONTCAR from the same historical job. The command prints one JSON result.
+
+The decision links to a completed v0.4 result, its Director assignment, the generated POSCAR, the reviewed starting motif, the historical POSCAR digest, the exact calculation and job, and registered OUTCAR and CONTCAR hashes. The host rechecks ordered coordinates, the cell and the fixed substrate against the first and last ionic frames. OUTCAR prints Cartesian positions to five decimals. The representation check allows 0.0000051 Å per component. The existing VASP convergence and adsorption geometry rules supply the physical acceptance criteria.
+
+| Stage or outcome | Required evidence |
+| --- | --- |
+| generated | Session-bound candidate and intact input bytes |
+| geometry_validated | Recorded AdsMind initial-geometry validation |
+| calculation_completed | Bound, normally terminated VASP output |
+| numerically_converged | Completed output, final SCF and ionic convergence, force on movable atoms within the recorded EDIFFG |
+| scientifically_qualified | All preceding stages, mapped final geometry, applicable owner validation and a purpose covered by that review |
+| rejected | Affirmative mapped geometry failure, or a verified migration for a purpose requiring the original site |
+| unresolved | Missing identity, authority or evidence for the purpose. A failure to authenticate the parent batch blocks the command before persistence. |
+
+`relaxed_adsorption_geometry` permits a verified site transformation. `original_site_geometry` requires the same final site. The current provider leaves `stable_minimum` unresolved because the inputs lack vibrational validation. The Provider consumes the existing reviewed adsorption tuple and the historical Step 12A classifier. Other methods and reference conventions require their own applicable provider evidence. A geometry qualification grants no calculation or publication authority.
+
+Pairs carry a signed right-minus-left electronic adsorption-energy difference only when the conditions, Registry fingerprint, direct clean/gas references, definition and unit agree. Energy availability and geometry reuse are separate fields. An absent Registry record or verified failed result may produce an input- and parameter-bound calculation proposal. Reconciliation, duplicate checking and execution authorization remain prerequisites. Missing local files for known work lead to evidence recovery.
+
+The Specialist proposes an outcome and recommendation for each candidate. A separate critique turn considers assumptions, alternatives, missing observations and historical failures. Structured host checks constrain the decisions. Both messages are recorded with the backend identity. Only a successful gate appends a content-addressed decision in `atomistic_qualifications` on the original research session. Retrying an identical decision is idempotent. A stale session generation requires another inspection.
+
+### Architecture decisions
+
+Keep the decision contract in the research Agent and reuse the existing session transaction, AdsMind geometry assessment, VASP parsers and read-only Registry. A review needs neither its own calculation engine nor a second task graph. The VASP reader converts textual integer tokens at its parsing boundary so that strict JSON integer validation remains available to structured inputs. The local review package records the case evidence, pairwise comparison, historical limitations and the question for independent review.

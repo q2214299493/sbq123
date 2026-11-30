@@ -42,7 +42,7 @@ def save(path, value):
 
 
 @contextmanager
-def responder(script, model_config, deadline):
+def responder(script, model_config, deadline, instructions=INSTRUCTIONS):
     if script is not None:
         messages = decode(bounded_bytes(script))
         if not isinstance(messages, list):
@@ -56,7 +56,7 @@ def responder(script, model_config, deadline):
                 raise Blocked("Script exhausted") from exc
         yield answer
     else:
-        with live_session(configuration(model_config), deadline, INSTRUCTIONS) as channel:
+        with live_session(configuration(model_config), deadline, instructions) as channel:
             yield lambda payload: live_turn(channel, payload)
 
 

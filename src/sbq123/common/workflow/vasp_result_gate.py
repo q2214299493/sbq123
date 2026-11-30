@@ -4,8 +4,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from scripts.neb_agent.utils_vasp import parse_oszicar, parse_outcar
-from scripts.scientific_validation import finite_number, integer_number
+from scripts.neb_agent.utils_vasp import parse_oszicar, parse_outcar, vasp_integer
+from scripts.scientific_validation import finite_number
 
 
 def read_incar_values(path: Path) -> dict[str, str]:
@@ -37,7 +37,7 @@ def read_incar_values(path: Path) -> dict[str, str]:
         if name in values and values[name].upper() != value.upper():
             raise ValueError(f"conflicting duplicate INCAR tag: {name}")
         if name in {"NELM", "NELMIN", "NSW", "IMAGES", "IBRION", "ISMEAR", "ICHAIN", "IOPT", "ISPIN"}:
-            integer_number(value, name, positive=name in {"NELM", "NELMIN", "ISPIN"})
+            vasp_integer(value, name, positive=name in {"NELM", "NELMIN", "ISPIN"})
         elif name in {"EDIFF", "EDIFFG", "ENCUT", "SIGMA", "POTIM", "DIMER_DIST", "DIMER_MAXROT"}:
             finite_number(value, name, positive=name == "ENCUT", nonnegative=name in {"EDIFF", "SIGMA"})
         values[name] = value
@@ -74,7 +74,7 @@ def final_scf_state(parsed: dict, values: dict[str, str], outcar: dict | None = 
     """Interpret already-parsed final cycles, shared by gates and NEB monitoring."""
     if not {"NELM", "EDIFF"} <= values.keys():
         raise ValueError("INCAR missing NELM or EDIFF")
-    nelm = integer_number(values["NELM"], "NELM", positive=True)
+    nelm = vasp_integer(values["NELM"], "NELM", positive=True)
     ediff = finite_number(values["EDIFF"], "EDIFF", nonnegative=True)
     latest = parsed.get("latest_started_electronic_cycle")
     out = outcar or {}

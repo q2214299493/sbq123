@@ -30,6 +30,15 @@ LOCAL_MAGNETIZATION_ROW_PATTERN = re.compile(
 )
 
 
+def vasp_integer(value, label, *, positive=False):
+    """Decode an integer token before applying the shared numerical domain check."""
+    if isinstance(value, str):
+        if not re.fullmatch(r"[+-]?[0-9]+", value):
+            raise ValueError(f"{label} must be an integer token")
+        value = int(value)
+    return integer_number(value, label, positive=positive)
+
+
 def _cycle(number: int, ionic_step: int | None = None) -> dict:
     return {"cycle": number, "ionic_step": ionic_step, "iteration": None,
             "delta_e_eV": None, "delta_eps_eV": None, "complete": False,
@@ -65,7 +74,7 @@ def parse_oszicar(path: Path) -> dict:
                     cycles.append(active)
                 current += 1
                 try:
-                    iteration = integer_number(fields[1], "SCF iteration", positive=True)
+                    iteration = vasp_integer(fields[1], "SCF iteration", positive=True)
                     if active["iteration"] is not None and iteration <= active["iteration"]:
                         active = _cycle(len(cycles) + 1)
                         cycles.append(active)
@@ -81,7 +90,7 @@ def parse_oszicar(path: Path) -> dict:
                     cycles.append(active)
                 try:
                     energy = finite_number(OSZICAR_ENERGY_PATTERN.search(line).group(1), "ionic energy")
-                    active["ionic_step"] = integer_number(line.split()[0], "ionic step", positive=True)
+                    active["ionic_step"] = vasp_integer(line.split()[0], "ionic step", positive=True)
                     energies.append(energy)
                     active["complete"] = True
                 except (AttributeError, ValueError):

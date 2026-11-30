@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from . import atomistic, session_commands
+from . import atomistic, atomistic_qualification, session_commands
 from .contracts import Blocked
 from .loop import run
 from .model_adapter import doctor
@@ -15,6 +15,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     session_commands.arguments(commands)
     atomistic.arguments(commands)
+    atomistic_qualification.arguments(commands)
     diag = commands.add_parser("doctor")
     diag.add_argument("--model-config", required=True, type=Path)
     launch = commands.add_parser("run")
@@ -35,6 +36,8 @@ def main():
             action.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "qualify-atomistic":
+            return atomistic_qualification.cli(args)
         if args.command == "delegate-atomistic":
             result = atomistic.run(args)
             print(json.dumps(result))
