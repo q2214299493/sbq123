@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
+from . import session_commands
 from .contracts import Blocked
 from .loop import run
 from .model_adapter import doctor
@@ -12,6 +13,7 @@ from .recording import replay, verified
 def main():
     parser = argparse.ArgumentParser(description="Bounded read-only synthetic research planner")
     commands = parser.add_subparsers(dest="command", required=True)
+    session_commands.arguments(commands)
     diag = commands.add_parser("doctor")
     diag.add_argument("--model-config", required=True, type=Path)
     launch = commands.add_parser("run")
@@ -32,6 +34,8 @@ def main():
             action.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "session":
+            return session_commands.cli(args)
         if args.command == "doctor":
             result = doctor(args.model_config)
         elif args.command == "run":

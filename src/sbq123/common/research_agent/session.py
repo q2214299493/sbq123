@@ -1,0 +1,360 @@
+"""Durable read-only research sessions built on the adaptive case and decision contracts."""
+import copy
+from pathlib import Path
+from uuid import uuid4
+
+from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes, sha256_json
+from sbq123.common.evidence.trust import project_document
+from . import planning, session_store, session_tasks
+from .contracts import Blocked, decode, fields, identifier, string
+from .planning_contract import ids
+from .state import handle_proposal, initial, observe, read_requested
+from .tools import Case, bounded_bytes
+from sbq123.common.workflow.provenance_fields import required_text, timestamp
+
+
+def read_request(key):
+    return {"type": "request", "tool": "read", "arguments": {"id": key}}
+
+
+def case_ref(case):
+    return {"path": str(case.path), "sha256": case.digest}
+
+
+def project_digest(kind, source_id):
+    record = project_document(kind, source_id)
+    if record is None:
+        raise Blocked("Missing independently reviewed project evidence: " + source_id)
+    return record[1]
+
+
+def link_evidence(state, params):
+    fields(params, "kind", "id", "sha256")
+    kind, source = identifier(params["kind"]), string(params["id"])
+    key = f"project/{kind}/{source}"
+    digest = require_sha256(params["sha256"], label="project evidence")
+    if project_digest(kind, source) != digest or state["evidence"].get(key, digest) != digest:
+        raise Blocked("Project evidence digest differs from its binding")
+    state["project_sources"][key] = {"kind": kind, "id": source}
+    state["evidence"][key] = digest
+    return key
+
+
+def validate_refs(state, case, keys):
+    for key in keys:
+        src = state["project_sources"].get(key)
+        digest = (project_digest(src["kind"], src["id"]) if src
+                  else case.execute(read_request(key))["sha256"])
+        if digest != state["evidence"][key]:
+            raise Blocked("Changed evidence: " + key)
+
+
+def task_evidence(state, key):
+    task = state["tasks"][key]
+    refs = set(task["identity"]["evidence"])
+    for requirement in task["requirements"]:
+        finding = state["assessed"].get(requirement, {})
+        for side in ("met", "unmet", "unknown"):
+            refs.update(finding.get(side, []))
+    return sorted(refs)
+
+
+def rows(state):
+    result = {}
+    for key, task in state["tasks"].items():
+        row = session_tasks.view(task, state["tasks"])
+        row["evidence_basis"] = {ref: state["evidence"][ref] for ref in task_evidence(state, key)}
+        row["stale_evidence"] = sorted(row["evidence_basis"].keys() & state["evidence_issues"].keys())
+        if row["stale_evidence"] and row["status"] in ("proposed", "ready"):
+            row["status"] = "blocked"
+        decision = state["decisions"].get(key)
+        if decision:
+            row["decision"] = copy.deepcopy(decision)
+            for h in row["decision"]["hypotheses"].values():
+                review = state["rejections"].get(key, {}).get(h["id"])
+                if review:
+                    h.update(evidence_status=h["status"], status="rejected", rejection=review)
+        result[key] = row
+    return result
+
+
+def questions(tasks):
+    return [row["decision"]["would_change"] for _, row in sorted(tasks.items())
+            if "decision" in row and row["phase"] not in session_tasks.TERMINAL]
+
+
+def revision(state, before, reason, evidence, details=None):
+    after = rows(state)
+    state["open_questions"] = questions(after)
+    changed = {k: v for k, v in after.items() if before.get(k) != v}
+    if not changed:
+        return
+    version = state["plan_version"]
+    state["plan_version"] += 1
+    state["history"].append({"previous_version": version, "new_version": version + 1, "reason": string(reason),
+                             "triggering_evidence": evidence, "changed_tasks": sorted(changed),
+                             "preserved_tasks": sorted(after.keys() - changed.keys()),
+                             "superseded_tasks": [k for k in changed if changed[k]["phase"] == "superseded"
+                                                  and before.get(k, {}).get("phase") != "superseded"],
+                             "changes": changed, "decision_details": details})
+
+
+def create(path, filename, scope):
+    case = Case(filename)
+    if not case.planning:
+        raise ValueError("A persistent session requires an adaptive case")
+    state = dict(schema_version=session_store.SCHEMA, session_id=str(uuid4()), generation=0, status="active",
+                 goal=case.goal, scope=string(scope), case=case_ref(case), case_history=[case_ref(case)],
+                 tasks={}, evidence_issues={}, evidence={}, project_sources={}, read_order=[], batch=0, assessed={}, decisions={}, rejections={},
+                 plan_version=0, history=[], open_questions=[], limitations=[
+                     "Synthetic research planning only. Scientific qualification remains with the owning module."],
+                 checkpoints=[])
+    for key, objective in case.tasks.items():
+        actual = session_tasks.add(state["tasks"], dict(id=key, objective=objective, method="adaptive_planning",
+                                   scope=scope, conditions={}, evidence=[], depends_on=[],
+                                   requirements=case.planning["dependencies"][key]), {}, case.planning["requirements"])
+        if actual != key:
+            raise ValueError("Case contains duplicate research identities")
+    revision(state, {}, "Open research tasks for the registered case", {"case": case.digest})
+    session_store.create(path, state)
+    return state
+
+
+def inspect(path, version=None):
+    state = session_store.inspect(path)
+    if version is None:
+        effective = rows(state)
+        del state["decisions"]
+        return dict(state, tasks=effective)
+    tasks = version_tasks(state, version)
+    return {"session_id": state["session_id"], "plan_version": version, "tasks": tasks,
+            "open_questions": questions(tasks)}
+
+
+def version_tasks(state, version):
+    if type(version) is not int or not 1 <= version <= state["plan_version"]:
+        raise ValueError("Unknown plan version")
+    tasks = {}
+    for change in state["history"][:version]:
+        tasks.update(change["changes"])
+    return tasks
+
+
+def restore_plan(state, case, args):
+    fields(args, "version", "tasks")
+    old = version_tasks(state, args["version"])
+    keys = ids(args["tasks"], old)
+    if not keys:
+        raise ValueError("Specify which research tasks to restore")
+    current = rows(state)
+    decided = {ref for batch in case.planning["batches"][:state["batch"]] for ref in batch}
+    pending = set(state["read_order"]) - decided
+    pending_scopes = {scope for ref in pending for scope in case.execute(read_request(ref))["findings"]}
+    trigger = {}
+    # Check every selected task before changing any dependency edges.
+    for key in keys:
+        target, now = old[key], current[key]
+        if now["phase"] in session_tasks.TERMINAL | {"running"}:
+            raise Blocked("Cannot restore a plan over running or closed work")
+        if (target["evidence_basis"] != now["evidence_basis"] or now["stale_evidence"]
+                or pending_scopes.intersection(now["requirements"])):
+            raise Blocked("Historical plan has a different evidence basis")
+        validate_refs(state, case, target["evidence_basis"])
+        trigger.update(target["evidence_basis"])
+        previous = target.get("decision", {}).get("hypotheses", {})
+        latest = now.get("decision", {}).get("hypotheses", {})
+        if not latest.keys() <= previous.keys() or any(
+                h.get("rejection") != previous[k].get("rejection") for k, h in latest.items()):
+            raise Blocked("Historical plan would discard a hypothesis or reviewer disposition")
+        if any(state["tasks"][dep]["phase"] == "superseded" for dep in target["depends_on"]):
+            raise Blocked("Historical prerequisite has been superseded")
+    for key in keys:
+        target = old[key]
+        state["tasks"][key]["depends_on"] = list(target["depends_on"])
+        if "decision" in target:
+            decision = copy.deepcopy(target["decision"])
+            for h in decision["hypotheses"].values():
+                if "rejection" in h:
+                    del h["rejection"]
+                    h["status"] = h.pop("evidence_status")
+            state["decisions"][key] = decision
+    session_tasks.validate_graph(state["tasks"])
+    return trigger
+
+
+def checked_case(state):
+    case = Case(state["case"]["path"])
+    if case.digest != state["case"]["sha256"]:
+        raise Blocked("Case manifest changed")
+    return case
+
+
+def hydrate(state, case):
+    research = initial(case)
+    active = {k: t for k, t in state["tasks"].items() if t["requirements"] and t["phase"] not in session_tasks.TERMINAL}
+    batch = state["batch"]
+    new_tasks = active.keys() - state["decisions"].keys()
+    backfill = bool(batch and new_tasks)
+    if backfill:
+        # Give new tasks their first assessment using only the last decided evidence window.
+        active = {k: active[k] for k in sorted(new_tasks)}
+        research["batches"] = research["batches"][:batch]
+    visible = {key for group in research["batches"] for key in group}
+    for key in state["read_order"]:
+        if key in visible:
+            obs = case.execute(read_request(key))
+            if obs["sha256"] != state["evidence"][key]:
+                raise Blocked("Previously observed evidence changed: " + key)
+            observe(research, obs)
+    research.update(tasks={k: t["identity"]["objective"] for k, t in active.items()},
+                    dependencies={k: t["requirements"] for k, t in active.items()},
+                    decisions={k: copy.deepcopy(state["decisions"][k]) for k in active if k in state["decisions"]},
+                    assessed={} if backfill else copy.deepcopy(state["assessed"]),
+                    batch=batch - 1 if backfill else batch, version=state["plan_version"], backfill=backfill)
+    return research
+
+
+def accept_message(state, case, research, reply, reason, transport=None):
+    if research["batch"] >= len(research["batches"]):
+        raise Blocked("All current evidence batches have decisions")
+    before = rows(state)
+    if isinstance(reply, dict) and reply.get("type") == "decision":
+        for key in planning.context(research)["affected"]:
+            validate_refs(state, case, state["tasks"][key]["identity"]["evidence"])
+    done = handle_proposal(research, reply)
+    if done is None:
+        obs = read_requested(case, research, reply)
+        key = obs.get("id")
+        if key and key not in state["evidence"]:
+            state["evidence"][key] = obs["sha256"]
+            state["read_order"].append(key)
+        result = {"observed": key, "ids": obs.get("ids")}  # Document contents stay at their source.
+    else:
+        patch = research["revisions"][-1]
+        state["decisions"].update(research["decisions"])
+        if not research["backfill"]:
+            state.update(assessed=research["assessed"], batch=research["batch"])
+        else:
+            patch["trigger"] = {k: digest for row in patch["changes"].values()
+                                for k, digest in row["evidence_sha256"].items()}
+        rationale = " ".join(f"{key}: {row['rationale']}" for key, row in patch["changes"].items())
+        revision(state, before, reason, patch["trigger"], {"rationale": rationale, **{k: patch[k] for k in
+                 ("changed_hypotheses", "invalidated_prerequisites")}})
+        result = {"batch": patch["batch"], "changed_tasks": patch["changed_tasks"], "all_batches_decided": state["batch"] == len(case.planning["batches"])}
+    state["checkpoints"].append({"action": reply["type"], "result": result, "reason": reason,
+                                 "response_sha256": sha256_json(reply), "transport": transport})
+    return result
+
+
+def extend_case(state, case, filename):
+    new = Case(filename)
+    if not new.planning or new.goal != case.goal or new.tasks != case.tasks:
+        raise ValueError("Case update changes the research goal or initial tasks")
+    for field in ("dependencies", "requirements"):
+        if new.planning[field] != case.planning[field]:
+            raise ValueError("Case update changes existing research dependencies")
+    batches = case.planning["batches"]
+    if new.planning["batches"][:len(batches)] != batches or len(new.planning["batches"]) <= len(batches):
+        raise ValueError("Expected appended evidence batches")
+    if any(new.entries.get(k) != v for k, v in case.entries.items()):
+        raise ValueError("Existing evidence identity changed")
+    # A relocated manifest must resolve all already-consumed IDs to the same bytes.
+    validate_refs(state, new, state["read_order"])
+    state["case"] = case_ref(new)
+    state["case_history"].append(state["case"])
+
+
+def registry_observation(task, params):
+    fields(params, "registry", "job_record_id", "status_event_id")
+    path = Path(params["registry"]).resolve(strict=True)
+    job_id = required_text(params["job_record_id"], "job identity")
+    if type(params["status_event_id"]) is not int:
+        raise ValueError("Expected integer registry event ID")
+    with session_store.connection(path, "ro") as db:
+        row = db.execute("""
+            SELECT j.calculation_id, h.status_event_id, h.scheduler_status, h.checked_at
+            FROM jobs j JOIN job_status_history h ON h.job_record_id=j.job_record_id
+            WHERE j.job_record_id=? ORDER BY h.status_event_id DESC LIMIT 1
+        """, (job_id,)).fetchone()
+    if not row or row[:2] != (task["calculation_id"], params["status_event_id"]):
+        raise Blocked("Calculation/job identity or latest registry observation differs")
+    timestamp(row[3], "Registry observation")
+    status = {"RUN": "running", "RUNNING": "running", "DONE": "finished",
+              "EXIT": "failed", "FAILED": "failed", "CANCELLED": "cancelled"}.get(row[2], "unknown")
+    return dict(registry=str(path), job_record_id=job_id, status_event_id=row[1], sha256=sha256_json(list(row)),
+                source_id=job_id, status=status)
+
+
+def execution_observation(task, key, params):
+    previous = task["execution"] or {}
+    if "registry" in previous and (params.get("job_record_id") != previous["job_record_id"] or
+                                   Path(params.get("registry", "")).resolve() != Path(previous["registry"])):
+        raise Blocked("Execution observation belongs to another registry job")
+    if "registry" in params:
+        return registry_observation(task, params)
+    fields(params, "path", "sha256")
+    path = Path(params["path"]).resolve(strict=True)
+    data = bounded_bytes(path)
+    digest = sha256_bytes(data)
+    if digest != require_sha256(params["sha256"], label="execution observation"):
+        raise Blocked("Execution observation changed")
+    doc = fields(decode(data), "source_id", "subject", "status")
+    if doc["subject"] != (task["calculation_id"] or key):
+        raise ValueError("Execution observation belongs to another subject")
+    if doc["status"] not in {"unknown", "running", "finished", "failed", "cancelled"}:
+        raise ValueError("Invalid owner-reported execution status")
+    return {"path": str(path), "sha256": digest, "source_id": required_text(doc["source_id"], "execution observation"), "status": doc["status"]}
+
+
+def verify_execution(task, key):
+    entry = task["execution"]
+    if entry:
+        keys = ("registry", "job_record_id", "status_event_id") if "registry" in entry else ("path", "sha256")
+        current = execution_observation(task, key, {k: entry[k] for k in keys})
+        if current != entry:
+            raise Blocked("Execution observation no longer matches checkpoint")
+
+
+def task_command(state, op, args, case):
+    tasks = state["tasks"]
+    if op == "add-task":
+        return session_tasks.add(tasks, args, state["evidence"], case.planning["requirements"])
+    key = identifier(args["task"])
+    if key not in tasks:
+        raise ValueError("Unknown research task")
+    task = tasks[key]
+    if op == "dependencies":
+        fields(args, "task", "depends_on")
+        session_tasks.dependencies(tasks, key, args["depends_on"])
+    elif op == "transition":
+        fields(args, "task", "to", "calculation_id")
+        verify_execution(task, key)
+        session_tasks.transition(tasks, key, args["to"], args["calculation_id"])
+    elif op == "supersede":
+        fields(args, "task", "replacement")
+        replacement = identifier(args["replacement"])
+        if replacement not in tasks:
+            raise ValueError("Unknown replacement")
+        session_tasks.supersede(tasks, key, replacement)
+    elif op == "reconcile":
+        fields(args, "task", "observation")
+        if task["phase"] != "running":
+            raise ValueError("Reconciliation requires running work")
+        obs = execution_observation(task, key, args["observation"])
+        task.update(execution=obs, reconciliation_required=obs["status"] == "unknown")
+    elif op == "reject-hypothesis":
+        fields(args, "task", "hypothesis", "reviewer", "reason", "evidence")
+        hid = identifier(args["hypothesis"])
+        hypothesis = state["decisions"].get(key, {}).get("hypotheses", {}).get(hid)
+        if not hypothesis:
+            raise ValueError("Unknown hypothesis")
+        scoped = set(hypothesis["supporting"] + hypothesis["contradicting"])
+        refs = ids(args["evidence"], scoped)
+        if not refs:
+            raise ValueError("A reviewer disposition needs scoped evidence")
+        state["rejections"].setdefault(key, {})[hid] = {
+            "reviewer": string(args["reviewer"]), "reason": string(args["reason"]),
+            "evidence": {ref: state["evidence"][ref] for ref in refs}}
+    else:
+        raise ValueError("Unknown session operation")
+    return key
