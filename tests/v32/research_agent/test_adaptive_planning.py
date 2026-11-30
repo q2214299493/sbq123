@@ -59,7 +59,7 @@ class AdaptivePlanning(unittest.TestCase):
         state = self.run_script("contradictory")
         last = state["revisions"][-1]
         h = state["decisions"]["path"]["hypotheses"]["compatible"]
-        self.assertEqual((h["status"], h["supporting"], h["contradicting"]), ("challenged", ["review"], ["crosscheck"]))
+        self.assertEqual((h["status"], h["supporting"], h["contradicting"]), ("contested", ["review"], ["crosscheck"]))
         self.assertEqual(last["invalidated_prerequisites"], ["endpoint_mapping"])
         self.assertEqual(last["changed_hypotheses"], ["path/compatible"])
         self.assertEqual(state["version"], 3)

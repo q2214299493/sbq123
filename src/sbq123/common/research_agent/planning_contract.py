@@ -108,10 +108,17 @@ def hypothesis(row, task, dependencies, assessment, previous):
     found = assessment[about]
     support = found[expects]
     contrary = found["unmet" if expects == "met" else "met"]
-    status = "challenged" if contrary else ("supported" if support else "unresolved")
+    if support and contrary:
+        status = "contested"
+    elif support:
+        status = "supported"
+    elif contrary:
+        status = "challenged"
+    else:
+        status = "unresolved"
     stable_id = identifier(row["id"])
     result = dict(id=stable_id, scope=task, description=string(row["description"]), about=about, expects=expects,
-                  supporting=support, contradicting=contrary, unresolved=[] if support and not contrary else [about],
+                  supporting=support, contradicting=contrary, unresolved=[] if status == "supported" else [about],
                   status=status, last_revision_reason=reason)
     old = previous.get(stable_id)
     if old and any(old[key] != result[key] for key in ("description", "about", "expects")):
