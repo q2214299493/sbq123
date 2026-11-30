@@ -43,7 +43,15 @@ def validate_catalog(doc):
             string(value)
         string(card["note"])
         string(card["locator"])
-    recipe = fields(doc["recipe"], "bulks", "placement")
+    optional = ["assessments"] if "assessments" in doc["recipe"] else []
+    recipe = fields(doc["recipe"], "bulks", "placement", *optional)
+    grants = recipe.get("assessments", {})
+    if not isinstance(grants, dict) or len(grants) > 6:
+        raise ValueError("Invalid Director assessment catalog")
+    for name, key in grants.items():
+        identifier(name)
+        if identifier(key) not in doc["sources"]:
+            raise ValueError("Unregistered assessment manifest")
     bulks = recipe["bulks"]
     if not isinstance(bulks, dict) or len(bulks) > 8:
         raise ValueError("Invalid registered bulk catalog")
@@ -148,6 +156,20 @@ def act(msg, doc, seen, snapshot, out, candidates, cache):
         for key in strings(msg["ids"]):
             seen[key] = read_card(key, doc, snapshot)
         return {"inspected": sorted(seen)}
+    if msg["action"] == "assess":
+        from .structure_assessment import export, verify
+        fields(msg, "action", "group")
+        group = identifier(msg["group"])
+        key = doc["recipe"].get("assessments", {}).get(group)
+        if key is None:
+            raise Blocked("Unknown Director assessment group")
+        folder = out / ("assessment-" + group)
+        review = cache.setdefault("assessments", {})
+        if group not in review:
+            raw = source_bytes(snapshot.parent, doc["sources"][key])
+            review[group] = export(raw, doc["sources"], snapshot.parent, folder)
+        verify(folder, review[group])
+        return review[group]
     if msg["action"] == "build":
         return build(msg, doc, seen, snapshot, out, candidates, cache)
     fields(msg, "action", "candidate")
@@ -188,6 +210,8 @@ def decision_loop(answer, doc, task, snapshot, out, deadline, turns, actions, jo
         payload = dict(phase="critic" if spec else "proposer", assignment=task, cards=sorted(doc["cards"]),
                        bulk_catalog=doc["recipe"]["bulks"], observations=seen, candidates=candidates,
                        proposal=spec, feedback=feedback, actions_remaining=actions-used)
+        if doc["recipe"].get("assessments"):
+            payload["available_assessment_requests"] = [dict(action="assess", group=name) for name in sorted(doc["recipe"]["assessments"])]
         raw, binding = answer(payload)
         digest = sha256_json(payload)
         if binding and binding["input_sha256"] != digest:
@@ -205,7 +229,13 @@ def decision_loop(answer, doc, task, snapshot, out, deadline, turns, actions, jo
                         source_bytes(out, candidate)
                         for adsorbate in candidate.get("adsorbates", {}).values():
                             source_bytes(out, adsorbate)
-                    return dict(status="completed", spec=spec, candidates=candidates, critic=msg, authorization=[])
+                    result = dict(status="completed", spec=spec, candidates=candidates, critic=msg, authorization=[])
+                    if cache.get("assessments"):
+                        from .structure_assessment import verify
+                        for name, record in cache["assessments"].items():
+                            verify(out / ("assessment-" + name), record)
+                        result["assessments"] = cache["assessments"]
+                    return result
                 spec, feedback = None, msg
             elif msg.get("action") == "propose":
                 spec = proposal(msg, seen, doc, candidates, task)
