@@ -1,0 +1,200 @@
+"""Bounded model construction, scientific scope, provenance and structural checks."""
+import copy
+import json
+import os
+from io import BytesIO, StringIO
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from ase import Atoms
+from ase.io import read, write
+from jsonschema import ValidationError
+from sbq123.common.artifacts.artifact_io import sha256_bytes
+from sbq123.common.research_agent import construction as c
+from sbq123.common.research_agent.atomistic_contract import assignment, source_bytes
+from sbq123.common.research_agent.construction_geometry import (
+    construct, inspect_geometry, parameters, read_bulk, reviewed_adsorption, slab_from_bulk,
+)
+from sbq123.common.research_agent.contracts import Blocked
+
+
+@pytest.fixture
+def crystal():
+    # Synthetic ordered cell for testing geometry mechanics only.
+    return Atoms("FeC", positions=[[0, 0, 0], [1.4, 1.4, 1.4]], cell=[3.1, 3.2, 3.3], pbc=True)
+
+
+def poscar(atoms):
+    buf = StringIO()
+    write(buf, atoms, format="vasp", direct=True)
+    return buf.getvalue().encode()
+
+
+def catalog(raw):
+    card = dict(source="record", kind="observed", polarity="support", claims={"active_phase":"candidate A"},
+                note="Synthetic structure record", locator="local:test")
+    return dict(version="atomistic-construction/1", session_id="session", task="models", fingerprint="test-binding",
+                sources={"record":dict(path="bulk.vasp",sha256=sha256_bytes(raw))},cards={"bulk":card},
+                recipe=dict(bulks={"source":dict(card="bulk",format="vasp",family="iron_carbide",pair=["Fe","C"])},
+                            placement=None))
+
+
+@pytest.mark.parametrize("hkl,cut", [([0,0,0],0),([0,2,0],0),([1,True,0],0),([0,1],0),([1,0,0],1.5)])
+def test_invalid_plane_or_termination(hkl, cut):
+    with pytest.raises(ValueError):
+        parameters(hkl, cut)
+
+
+@pytest.mark.parametrize("hkl", [[1,0,0],[1,1,1],[-1,1,0]])
+def test_slab_orientation_composition_vacuum_and_contacts(crystal,hkl):
+    slab, info = slab_from_bulk(crystal, hkl, 0)
+    assert len(slab) == len(crystal)*3
+    assert list(slab.pbc) == [True,True,False]
+    assert info["in_plane_area_A2"]*info["plane_spacing_A"] == pytest.approx(crystal.get_volume())
+    assert np.dot(info["input_normal"],np.array(hkl) @ crystal.cell.reciprocal()) > 0
+    assert inspect_geometry(slab,["Fe","C"])["scientific_qualification"] == "unresolved"
+
+
+def test_distinct_terminations_and_unsupported_second_gap(crystal):
+    _,a=slab_from_bulk(crystal,[0,0,1],0)
+    _,b=slab_from_bulk(crystal,[0,0,1],1)
+    assert a["fractional_cut"] != b["fractional_cut"]
+    with pytest.raises(ValueError, match="second"):
+        slab_from_bulk(crystal[:1],[0,0,1],1)
+
+
+def test_cif_poscar_and_severe_overlap(crystal):
+    buf=BytesIO()
+    write(buf,crystal,format="cif")
+    assert read_bulk(buf.getvalue(),"cif").get_chemical_formula()==read_bulk(poscar(crystal),"vasp").get_chemical_formula()
+    crystal.positions[1]=crystal.positions[0]
+    slab,_=slab_from_bulk(crystal,[0,1,0],0)
+    with pytest.raises(Blocked,match="overlap"):
+        inspect_geometry(slab,["Fe","C"])
+
+
+def test_disorder_or_missing_elements_cannot_build(crystal,tmp_path):
+    raw=json.dumps(dict(data=dict(attributes=dict(dimension_types=[1,1,1],structure_features=["disorder"],nsites=2)))).encode()
+    with pytest.raises(Blocked):
+        read_bulk(raw,"optimade")
+    with pytest.raises(Blocked,match="elements"):
+        construct(poscar(crystal),"vasp","iron_carbide",["Ni","C"],[0,1,0],0,tmp_path)
+
+
+def test_bound_source_and_cross_session_rejection(crystal,tmp_path):
+    raw=poscar(crystal)
+    doc=catalog(raw)
+    path=tmp_path/"assignment.json"
+    path.write_text(json.dumps(doc))
+    digest=sha256_bytes(path.read_bytes())
+    state=dict(session_id="different",tasks={"models":{"fingerprint":"test-binding"}})
+    with pytest.raises(Blocked,match="different research"):
+        assignment(path,digest,state,"models",construction=True)
+    state["session_id"]="session"
+    assert assignment(path,digest,state,"models",construction=True)==doc
+    (tmp_path/"bulk.vasp").write_bytes(raw+b"changed")
+    with pytest.raises(Blocked):
+        source_bytes(tmp_path,doc["sources"]["record"])
+    with pytest.raises(ValueError):
+        source_bytes(tmp_path,dict(path="../outside",sha256=digest))
+
+
+def test_conflict_and_unknown_versus_model_hypothesis(crystal):
+    doc=catalog(poscar(crystal))
+    doc["cards"]["other"] = dict(doc["cards"]["bulk"],polarity="contradict",kind="hypothesis",claims={"active_phase":"candidate B"})
+    c.validate_catalog(doc)
+    msg=dict(action="propose",comparison={},hypotheses=["Conditional phase A"],questions=["Which working phase?"])
+    spec=c.proposal(msg,doc["cards"],doc,{},dict(objective="Compare possible phases"))
+    field=spec["model"]["active_phase"]
+    assert [claim["value"] for claim in field["claims"]]==["candidate A","candidate B"]
+    assert field["status"]=="contested" and spec["contradicting_evidence"]==["other"]
+    assert spec["model"]["defects"]==dict(status="unresolved",claims=[])
+    bad=copy.deepcopy(spec)
+    bad["model"]["active_phase"]["status"]="established"
+    with pytest.raises(ValidationError):
+        c.VALIDATOR.validate(bad)
+
+
+def test_build_reuse_and_model_cannot_supply_coordinates(crystal,tmp_path):
+    raw=poscar(crystal)
+    doc=catalog(raw)
+    (tmp_path/"bulk.vasp").write_bytes(raw)
+    snapshot=tmp_path/"assignment.json"
+    msg=dict(action="build",bulk="source",miller=[0,1,0],cut=0,basis=["bulk"],reason="Explore coordination.")
+    rows,cache={},{}
+    with pytest.raises(ValueError):
+        c.build(msg,doc,{},snapshot,tmp_path,rows,cache)
+    with pytest.raises(ValueError):
+        c.build(dict(msg,coordinates=[[0,0,0]]),doc,doc["cards"],snapshot,tmp_path,rows,cache)
+    key=c.build(msg,doc,doc["cards"],snapshot,tmp_path,rows,cache)["constructed"]
+    assert c.build(msg,doc,doc["cards"],snapshot,tmp_path,rows,cache)=={"reused":key}
+    assert len(rows)==1 and rows[key]["adsorption"]["status"]=="NEEDS_REVIEW"
+    assert read(tmp_path/rows[key]["path"],format="vasp").get_chemical_formula()=="C3Fe3"
+    assert rows[key]["sha256"]==sha256_bytes((tmp_path/rows[key]["path"]).read_bytes())
+
+
+def test_unauthorized_adsorption_and_unknown_format(crystal,tmp_path):
+    with pytest.raises(Blocked,match="another slab"):
+        reviewed_adsorption({"slab":"s","plan":"p","surface_family":"test"}, {"sources":{"s":{"sha256":"different"}}}, tmp_path, {"sha256":"requested"})
+    doc=catalog(poscar(crystal))
+    with pytest.raises(ValueError):
+        c.act({"action":"execute","candidate":"key"},doc,{},SimpleNamespace(parent=tmp_path),tmp_path,{},{})
+    with pytest.raises(ValueError):
+        read_bulk(b"arbitrary","python")
+
+
+def test_schema_requires_structured_conflicts_and_inspection(crystal):
+    doc=catalog(poscar(crystal))
+    msg=dict(action="propose",comparison={"fake":"unsupported"},questions=["a?"],hypotheses=["a"])
+    with pytest.raises(ValueError):
+        c.proposal(msg,{},doc,{},dict(objective="test"))
+    doc["cards"]["bulk"]["source"]="../secret"
+    with pytest.raises(ValueError):
+        c.validate_catalog(doc)
+
+
+def test_source_locator_and_reported_rank_are_verified(tmp_path):
+    def observed(raw):
+        doc = catalog(raw)
+        doc["recipe"]["bulks"] = {}
+        (tmp_path/"bulk.vasp").write_bytes(raw)
+        return c.read_card("bulk", doc, tmp_path/"manifest.json")
+    with pytest.raises(ValueError, match="DOI"):
+        observed(b'{"message-type":"work","message":{"DOI":"10.1/other","title":["Other"]}}')
+    with pytest.raises(ValueError, match="ranking"):
+        observed(b'{"status_scope":"retrieval_ranking_only","production_ready":false}')
+    row = {"record":{"id":"one","title":"Verified structure","source_url":"url"},"hybrid_score":.5}
+    result = observed(json.dumps(dict(status_scope="retrieval_ranking_only", whitelist_valid=True,
+                          production_ready=True, query="source",semantic_backend="model",results=[row])).encode())
+    assert result["retrieval"]["results"][0]["id"] == "one"
+
+
+def test_critic_revision_does_not_promote_science(tmp_path):
+    import time
+    raw=b"source"
+    doc=catalog(raw)
+    doc["recipe"]["bulks"]={}
+    (tmp_path/"bulk.vasp").write_bytes(raw)
+    prop=dict(action="propose",comparison={},hypotheses=["conditional"],questions=["Missing phase?"])
+    critique=dict(action="critique",assumption="bulk unknown",alternative="different phases",
+                  missing="structure",failure_pattern="unverified coordinates",verdict="revise")
+    revised=dict(prop,questions=["Which phase has a reviewed structure?"])
+    messages=iter([dict(action="read",ids=["bulk"]),prop,critique,revised,dict(critique,verdict="return")])
+    journal=[]
+    result=c.decision_loop(lambda payload:(json.dumps(next(messages)),None),doc,{"objective":"Compare"},
+                           tmp_path/"manifest.json",tmp_path,time.monotonic()+20,5,1,journal)
+    assert result["status"]=="completed" and result["spec"]["unresolved_questions"]==revised["questions"]
+    assert result["candidates"]=={} and len(journal)==5
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows extended drive path")
+def test_extended_drive_uri_reopens_same_session(tmp_path):
+    from sbq123.common.research_agent import session_store
+    path = tmp_path/"research #1.db"
+    state = dict(schema_version=1, generation=0, observations=[])
+    session_store.create(path, state)
+    extended = "\\\\?\\" + str(path)
+    assert session_store.inspect(extended) == state
+    session_store.update(extended, lambda s: s["observations"].append("checked"), expected=0)
+    assert session_store.inspect(path)["observations"] == ["checked"]

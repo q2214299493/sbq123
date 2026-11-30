@@ -1,0 +1,145 @@
+"""Bounded construction from an assigned bulk cell using ASE and the AdsMind owner."""
+from io import StringIO
+
+from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json
+from .contracts import Blocked, decode
+
+
+def read_bulk(data, fmt):
+    import numpy as np
+    from ase import Atoms
+    from ase.io import read
+
+    if fmt == "optimade":
+        entry = decode(data)["data"]
+        a = entry["attributes"]
+        if a["dimension_types"] != [1, 1, 1] or a["structure_features"] or not 1 <= a["nsites"] <= 128:
+            raise Blocked("Only ordered three-dimensional bulk records are supported")
+        species = {}
+        for row in a["species"]:
+            if row["concentration"] != [1.0] or len(row["chemical_symbols"]) != 1:
+                raise Blocked("Disordered site requires a reviewed realization")
+            species[row["name"]] = row["chemical_symbols"][0]
+        atoms = Atoms([species[k] for k in a["species_at_sites"]], positions=a["cartesian_site_positions"],
+                      cell=a["lattice_vectors"], pbc=True)
+        if len(atoms) != a["nsites"]:
+            raise ValueError("Bulk atom count differs from source")
+    elif fmt in ("vasp", "cif"):
+        atoms = read(StringIO(data.decode("utf-8")), format=fmt, index=0)
+        if any(len(v) != 1 or list(v.values()) != [1.] for v in atoms.info.get("occupancy", {}).values()):
+            raise Blocked("Partial CIF occupancy requires review")
+    else:
+        raise ValueError("Unknown bulk format")
+    if (not 1 <= len(atoms) <= 128 or not np.all(atoms.pbc) or atoms.cell.rank != 3 or atoms.constraints
+            or not np.isfinite(atoms.positions).all() or not np.isfinite(atoms.cell).all()
+            or np.linalg.det(atoms.cell) <= 0 or np.any(atoms.numbers == 0)):
+        raise ValueError("Invalid bulk cell, atoms, coordinates or constraints")
+    if min(atoms.cell.cellpar()[:3]) < 1 or np.linalg.svd(atoms.cell, compute_uv=False)[-1] < .75:
+        raise Blocked("Bulk basis is outside the bounded slab construction domain")
+    return atoms
+
+
+def parameters(miller, cut):
+    if (not isinstance(miller, list) or len(miller) != 3
+            or any(type(i) is not int or abs(i) > 1 for i in miller) or not any(miller)):
+        raise ValueError("Expected a nonzero signed low-index Miller triple")
+    if type(cut) is not int or cut not in (0, 1):
+        raise ValueError("Choose the first or second distinct interlayer gap")
+
+
+def slab_from_bulk(bulk, miller, cut):
+    import numpy as np
+    from ase.build import surface
+    parameters(miller, cut)
+    normal = np.array(miller) @ bulk.cell.reciprocal()
+    d = 1 / np.linalg.norm(normal)
+    normal = normal * d
+    levels = np.unique(np.round((bulk.get_scaled_positions() @ miller) % 1, 6) % 1)
+    if cut >= len(levels):
+        raise ValueError("No second distinct interlayer gap")
+    before = levels[cut-1] - (1 if cut == 0 else 0)
+    offset = float((levels[cut] + before)/2)
+    shifted = bulk.copy()
+    shifted.translate(-offset * d * normal)
+    shifted.wrap()
+    slab = surface(shifted, tuple(miller), layers=3, vacuum=8.0, periodic=False)
+    area = np.linalg.norm(np.cross(*slab.cell[:2]))
+    if (not np.isclose(area, bulk.get_volume()/d) or list(slab.pbc) != [True, True, False]
+            or not np.allclose(slab.cell[:2, 2], 0) or slab.get_chemical_symbols() != bulk.get_chemical_symbols()*3):
+        raise Blocked("Slab plane, boundary conditions or ordered composition failed readback")
+    return slab, dict(miller=miller, cut=cut, fractional_cut=offset, layers=3, vacuum_each_side_A=8.,
+                      input_normal=normal.tolist(), plane_spacing_A=float(d), in_plane_area_A2=float(area))
+
+
+def inspect_geometry(atoms, pair):
+    import numpy as np
+    from ase.neighborlist import natural_cutoffs, neighbor_list
+    if not np.isfinite(atoms.positions).all() or not np.isclose(
+            atoms.cell[2, 2] - np.ptp(atoms.positions[:, 2]), 16.):
+        raise Blocked("Nonfinite coordinates or incorrect vacuum")
+    i, j, distances, shifts = neighbor_list("ijdS", atoms, natural_cutoffs(atoms, mult=1.2))
+    radii = np.array(natural_cutoffs(atoms))
+    if np.any(distances < .55*(radii[i]+radii[j])):
+        raise Blocked("Severe covalent-radius overlap; inspect input structure")
+    top = atoms.positions[:, 2].max() - 2.5
+    pairs = [dict(indices=[int(a), int(b)], image_shift=shift.tolist(), distance_A=float(d))
+             for a,b,d,shift in zip(i,j,distances,shifts,strict=True)
+             if atoms[a].symbol == pair[0] and atoms[b].symbol == pair[1] and
+             min(atoms.positions[a, 2], atoms.positions[b, 2]) >= top]
+    return dict(composition=atoms.get_chemical_formula(), atom_count=len(atoms), cell_A=atoms.cell.tolist(),
+                pbc=atoms.pbc.tolist(), exposed_pair=pair, contact_count=len(pairs), contacts=pairs[:16],
+                contact_definition="1.2 times summed ASE covalent radii, both atoms within outermost 2.5 angstrom",
+                overlap_check="pass", geometry="unrelaxed", scientific_qualification="unresolved")
+
+
+def construct(data, fmt, family, pair, miller, cut, root):
+    import numpy as np
+    from ase.io import read, write
+    from sbq123.common.compat import activate
+    activate("mkm")
+    from scripts.adsmind_lite.core import detect_surface_sites
+    from scripts.runtime_resources import resource_path
+
+    bulk = read_bulk(data, fmt)
+    if not set(pair) <= set(bulk.get_chemical_symbols()):
+        raise Blocked("Assigned elements absent from bulk source")
+    slab, params = slab_from_bulk(bulk, miller, cut)
+    validation = inspect_geometry(slab, pair)
+    identity = sha256_json(dict(source=sha256_bytes(data), format=fmt, parameters=params))
+    key = "slab_" + identity[:20]
+    path = root / (key + ".vasp")
+    stream = StringIO()
+    write(stream, slab, format="vasp", direct=True)
+    raw = stream.getvalue().encode()
+    check = read(StringIO(raw.decode()), format="vasp")
+    if (check.get_chemical_symbols() != slab.get_chemical_symbols() or not np.allclose(check.cell, slab.cell)
+            or not np.allclose(check.positions, slab.positions)):
+        raise Blocked("Serialized slab differs from validated coordinates")
+    with path.open("xb") as f:
+        f.write(raw)
+    def cfg(name):
+        return resource_path("configs/adsmind_lite/" + name + ".yaml")
+    sites = detect_surface_sites(path, key, family, cfg("surfaces"), cfg("site_rules"))
+    return dict(id=key, path=path.name, sha256=sha256_bytes(raw), bulk_sha256=sha256_bytes(data),
+                termination="unrelaxed bulk truncation", parameters=params, structural_validation=validation,
+                adsorption=dict(status=sites["status"], site_count=len(sites["sites"]), reason=sites.get("reason_code"),
+                                geometry="unavailable until exact slab-bound site and motif review"))
+
+
+def reviewed_adsorption(assignment, snapshot, out, candidate):
+    """Delegate an explicitly assigned, hash-matched supported placement to the v0.4 owner."""
+    from .atomistic_geometry import generate
+    from .atomistic_contract import source_bytes
+    slab_ref = snapshot["sources"][assignment["slab"]]
+    if slab_ref["sha256"] != candidate["sha256"]:
+        raise Blocked("Adsorption assignment belongs to another slab")
+    from .atomistic import save
+    sub = out / "inputs" / (candidate["id"] + "-placement.json")
+    save(sub, dict(recipe=assignment, sources=snapshot["sources"]))
+    generate(sub, out / (candidate["id"] + "-adsorption"))
+    result_path = out / (candidate["id"] + "-adsorption") / "result.json"
+    rows = decode(result_path.read_bytes())
+    for row in rows.values():
+        # Owner paths are relative to the output's parent.
+        source_bytes(out, row)
+    return rows

@@ -56,7 +56,8 @@ def generate(manifest, output):
         raise Blocked("Assigned slab exceeds the bounded geometry capability")
     config = {k: resource_path(f"configs/adsmind_lite/{k}.yaml")
               for k in ("surfaces", "site_rules", "adsorbate_rules", "analysis_rules")}
-    sites = detect_surface_sites(slab, surface, recipe["surface_family"], config["surfaces"], config["site_rules"])
+    explicit = root / sources[recipe["sites"]]["path"] if "sites" in recipe else None
+    sites = detect_surface_sites(slab, surface, recipe["surface_family"], config["surfaces"], config["site_rules"], explicit)
     if sites["status"] != "PASS" or sites["needs_review"]:
         raise Blocked("Site detection requires owner review")
     output.mkdir()

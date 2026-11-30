@@ -1,0 +1,224 @@
+"""Bounded, evidence-led construction within one Director assignment."""
+import copy
+import time
+
+from jsonschema import Draft202012Validator
+from importlib.resources import files
+from sbq123.common.artifacts.artifact_io import sha256_json
+from .atomistic import check_critique, parse_reply
+from .atomistic_contract import MODEL_FIELDS, source_bytes
+from .construction_geometry import construct, parameters, read_bulk, reviewed_adsorption
+from .contracts import Blocked, decode, fields, identifier, string, strings
+
+NAMES = (*MODEL_FIELDS, "local_coordination")
+VALIDATOR = Draft202012Validator(decode(files("sbq123.common").joinpath(
+    "resources/research_agent/catalyst-model-spec-v2.json").read_bytes()))
+INSTRUCTIONS = """You are the delegated atomistic modeling specialist. One JSON object per turn. No native tools.
+Use {"action":"search","query":"short topic or research question"} to discover assigned bulk and literature evidence.
+Use the researcher's objective to select evidence and compare alternatives. Read all registered cards using
+{"action":"read","ids":["ID",...]}. Then you can build 1-4 exploratory surface models, individually, using
+{"action":"build","bulk":"bulk catalog ID","miller":[h,k,l],"cut":0,"basis":["read card IDs"],"reason":"why"}.
+Signed Miller components are -1,0,1, not all zero. Cut 0 or 1 selects a distinct interlayer gap in the source cell.
+Cite the bulk card and available relevant literature. Inspect each returned observation before choosing the next.
+Compare at least two plausible surfaces or terminations if supported. Keep indexing convention uncertainty explicit.
+An optional adsorb action takes only candidate ID and needs an assigned exact placement recipe.
+Conclude {"action":"propose","comparison":{"exact generated candidate ID":"trade-off",...},
+"hypotheses":["..."],"questions":["..."]}. Empty comparison is valid only when construction is unsupported.
+Do not claim stability or activity. In critic phase return {"action":"critique","assumption":"...",
+"alternative":"...","missing":"...","failure_pattern":"...","verdict":"return" or "revise"}.
+A successful return gives the Director structural candidates, not scientific qualification."""
+
+
+def validate_catalog(doc):
+    for key, card in doc["cards"].items():
+        identifier(key)
+        fields(card, "source", "kind", "polarity", "claims", "note", "locator")
+        if identifier(card["source"]) not in doc["sources"] or card["kind"] not in ("observed", "literature", "hypothesis", "research_request"):
+            raise ValueError("Unknown evidence source or kind")
+        if card["polarity"] not in ("support", "contradict") or not isinstance(card["claims"], dict):
+            raise ValueError("Invalid evidence assertions")
+        for field, value in card["claims"].items():
+            if field not in NAMES:
+                raise ValueError("Unknown model field")
+            string(value)
+        string(card["note"])
+        string(card["locator"])
+    recipe = fields(doc["recipe"], "bulks", "placement")
+    bulks = recipe["bulks"]
+    if not isinstance(bulks, dict) or len(bulks) > 8:
+        raise ValueError("Invalid registered bulk catalog")
+    for key, entry in bulks.items():
+        identifier(key)
+        fields(entry, "card", "format", "family", "pair")
+        if (entry["card"] not in doc["cards"] or doc["cards"][entry["card"]]["kind"] != "observed"
+                or entry["format"] not in ("optimade", "vasp", "cif") or len(strings(entry["pair"])) != 2):
+            raise ValueError("Invalid bulk identity, format or coordination assignment")
+        identifier(entry["family"])
+    if recipe["placement"] is not None:
+        r = recipe["placement"]
+        refs = ("slab", "plan", "sites") if isinstance(r, dict) and "sites" in r else ("slab", "plan")
+        fields(r, *refs, "surface_family")
+        if any(r[k] not in doc["sources"] for k in refs):
+            raise ValueError("Unknown adsorption source")
+        identifier(r["surface_family"])
+
+
+def assessment(cards):
+    model = {}
+    for name in NAMES:
+        claims = [dict(id=k, kind=c["kind"], polarity=c["polarity"], value=c["claims"][name])
+                  for k,c in cards.items() if name in c["claims"]]
+        sides = {c["polarity"] for c in claims}
+        if len(sides) == 2:
+            status = "contested"
+        elif not claims or sides == {"contradict"}:
+            status = "unresolved"
+        else:
+            status = "evidence_available"
+        model[name] = dict(status=status, claims=claims)
+    return model
+
+
+def build(msg, doc, seen, snapshot, out, candidates, cache):
+    fields(msg, "action", "bulk", "miller", "cut", "basis", "reason")
+    bulk = doc["recipe"]["bulks"][identifier(msg["bulk"])]
+    basis = strings(msg["basis"])
+    if not set(basis) <= seen.keys() or bulk["card"] not in basis:
+        raise ValueError("Construction requires inspected evidence including the bulk source")
+    parameters(msg["miller"], msg["cut"])
+    reason = string(msg["reason"])
+    ref = doc["sources"][seen[bulk["card"]]["source"]]
+    data = source_bytes(snapshot.parent, ref)
+    signature = sha256_json([ref["sha256"], bulk["format"], bulk["pair"], bulk["family"], msg["miller"], msg["cut"]])
+    if signature in cache:
+        return {"reused": cache[signature]}
+    if len(candidates) >= 4:
+        raise ValueError("Candidate budget exhausted")
+    row = construct(data, bulk["format"], bulk["family"], bulk["pair"], msg["miller"], msg["cut"], out)
+    row.update(bulk=msg["bulk"], basis=basis, rationale=reason, scientific_support="hypothesis",
+               limitations=["Unrelaxed bulk cut; termination stability and operando activity unresolved"])
+    candidates[row["id"]] = row
+    cache[signature] = row["id"]
+    return {"constructed": row["id"]}
+
+
+def search(doc, query):
+    from sbq123.common.compat import activate
+    activate("mkm")
+    from scripts.catalysis_retrieval.ranking import bm25_scores
+    keys = sorted(doc["cards"])
+    descriptions = [" ".join([c["note"], c["locator"], *c["claims"].values()]) for c in (doc["cards"][k] for k in keys)]
+    scores = bm25_scores(string(query), descriptions)
+    return dict(scope="local assigned catalog navigation", matches=[
+        dict(id=keys[i], kind=doc["cards"][keys[i]]["kind"], locator=doc["cards"][keys[i]]["locator"],
+             score=float(scores[i])) for i in sorted(range(len(keys)), key=lambda i: -scores[i])])
+
+
+def read_card(key, doc, snapshot):
+    card = doc["cards"][identifier(key)]
+    ref = doc["sources"][card["source"]]
+    raw = source_bytes(snapshot.parent, ref)
+    record = dict(card, sha256=ref["sha256"])
+    bulk = next((b for b in doc["recipe"]["bulks"].values() if b["card"] == key), None)
+    if bulk:
+        atoms = read_bulk(raw, bulk["format"])
+        record["structure"] = dict(formula=atoms.get_chemical_formula(), atoms=len(atoms), cell_A=atoms.cell.tolist())
+    elif raw.lstrip().startswith(b"{"):
+        data = decode(raw)
+        if data.get("status_scope") == "retrieval_ranking_only":
+            if data.get("whitelist_valid") is not True or data.get("production_ready") is not True:
+                raise ValueError("Unverified retrieval ranking")
+            record["retrieval"] = dict(query=data["query"], backend=data["semantic_backend"],
+                                       results=[dict(id=row["record"]["id"], title=row["record"]["title"],
+                                                     url=row["record"]["source_url"], score=row["hybrid_score"])
+                                                for row in data["results"][:5]])
+        elif data.get("message-type") == "work":
+            work = data["message"]
+            if card["locator"] != "https://doi.org/" + work["DOI"]:
+                raise ValueError("Literature locator differs from the assigned DOI")
+            record["publication"] = dict(doi=work["DOI"], title=work["title"])
+    return record
+
+
+def act(msg, doc, seen, snapshot, out, candidates, cache):
+    if msg["action"] == "search":
+        fields(msg, "action", "query")
+        return search(doc, msg["query"])
+    if msg["action"] == "read":
+        fields(msg, "action", "ids")
+        for key in strings(msg["ids"]):
+            seen[key] = read_card(key, doc, snapshot)
+        return {"inspected": sorted(seen)}
+    if msg["action"] == "build":
+        return build(msg, doc, seen, snapshot, out, candidates, cache)
+    fields(msg, "action", "candidate")
+    if msg["action"] != "adsorb" or not doc["recipe"]["placement"]:
+        raise ValueError("Missing exact reviewed AdsMind placement assignment")
+    row = candidates[identifier(msg["candidate"])]
+    if "adsorbates" not in row:
+        row["adsorbates"] = reviewed_adsorption(doc["recipe"]["placement"], decode(snapshot.read_bytes()), out, row)
+    return {"adsorbates": row["adsorbates"]}
+
+
+def proposal(msg, seen, doc, candidates, task):
+    fields(msg, "action", "comparison", "hypotheses", "questions")
+    if seen.keys() != doc["cards"].keys() or not isinstance(msg["comparison"], dict) or msg["comparison"].keys() != candidates.keys():
+        raise ValueError("Read all evidence and compare every returned model")
+    if not strings(msg["questions"]) or not strings(msg["hypotheses"]):
+        raise ValueError("State open scientific questions and modeling hypotheses")
+    for text in msg["comparison"].values():
+        string(text)
+    spec = dict(version="CatalystModelSpec/2", purpose=task["objective"], model=assessment(seen),
+                supporting_evidence=sorted(k for k,c in seen.items() if c["polarity"] == "support"),
+                contradicting_evidence=sorted(k for k,c in seen.items() if c["polarity"] == "contradict"),
+                candidate_models=list(candidates), comparisons=msg["comparison"],
+                hypotheses=msg["hypotheses"], unresolved_questions=msg["questions"])
+    spec["surface_hypotheses"] = [dict(id=k, bulk=r["bulk"], miller=r["parameters"]["miller"],
+                                       termination=r["termination"], cut=r["parameters"]["cut"], basis=r["basis"],
+                                       contradicting_evidence=spec["contradicting_evidence"], status="hypothesis")
+                                  for k, r in candidates.items()]
+    VALIDATOR.validate(spec)
+    return spec
+
+
+def decision_loop(answer, doc, task, snapshot, out, deadline, turns, actions, journal):
+    seen, candidates, cache = {}, {}, {}
+    spec, feedback, used = None, None, 0
+    for _ in range(turns):
+        if time.monotonic() >= deadline:
+            break
+        payload = dict(phase="critic" if spec else "proposer", assignment=task, cards=sorted(doc["cards"]),
+                       bulk_catalog=doc["recipe"]["bulks"], observations=seen, candidates=candidates,
+                       proposal=spec, feedback=feedback, actions_remaining=actions-used)
+        raw, binding = answer(payload)
+        digest = sha256_json(payload)
+        if binding and binding["input_sha256"] != digest:
+            raise Blocked("Invalid model turn binding")
+        event = dict(input=copy.deepcopy(payload), input_sha256=digest, response=raw, transport=binding, actions_used=used)
+        journal.append(event)
+        if time.monotonic() >= deadline:
+            break
+        try:
+            msg = parse_reply(raw)
+            if spec is not None:
+                check_critique(msg)
+                if msg["verdict"] == "return":
+                    for candidate in candidates.values():
+                        source_bytes(out, candidate)
+                        for adsorbate in candidate.get("adsorbates", {}).values():
+                            source_bytes(out, adsorbate)
+                    return dict(status="completed", spec=spec, candidates=candidates, critic=msg, authorization=[])
+                spec, feedback = None, msg
+            elif msg.get("action") == "propose":
+                spec = proposal(msg, seen, doc, candidates, task)
+            elif used < actions:
+                used += 1
+                event["actions_used"] = used
+                feedback = act(msg, doc, seen, snapshot, out, candidates, cache)
+            else:
+                break
+        except (ValueError, KeyError, TypeError, Blocked) as exc:
+            feedback = {"gate_error": str(exc)[:500]}
+            event["rejected"] = feedback["gate_error"]
+    return dict(status="budget_exhausted", candidates=candidates, missing=["Host-checked proposal and critique"],
+                feedback=feedback, authorization=[])

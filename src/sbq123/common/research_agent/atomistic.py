@@ -200,7 +200,12 @@ def run(args):
         raise Blocked("Delegate an active session task in ready state")
     if row["identity"]["method"] != "atomistic_strategy":
         raise Blocked("Task does not declare the atomistic capability")
-    doc = assignment(args.assignment, args.sha256, state, key)
+    building = getattr(args, "command", None) == "construct-atomistic"
+    if building:
+        from .construction import INSTRUCTIONS as instructions, decision_loop as loop
+    else:
+        instructions, loop = INSTRUCTIONS, decision_loop
+    doc = assignment(args.assignment, args.sha256, state, key, construction=building)
     original_root = args.assignment.resolve().parent
     out.mkdir(parents=True, exist_ok=False)
     inputs = out / "inputs"
@@ -218,12 +223,17 @@ def run(args):
     journal = []
     deadline = time.monotonic() + args.timeout_seconds
     try:
-        with responder(args.script, args.model_config, deadline) as answer:
+        with responder(args.script, args.model_config, deadline, instructions) as answer:
             task_view = {"objective": row["identity"]["objective"], "scope": row["identity"]["scope"],
                          "conditions": row["identity"]["conditions"], "plan_version": state["plan_version"],
                          "task": key, "prerequisites": row["depends_on"], "decision": row.get("decision"),
                          "session_goal": state["goal"], "evidence_ids": sorted(row["evidence_basis"])}
-            result = decision_loop(answer, doc, task_view, snapshot_path, out, deadline, args.max_turns,
+            if building:
+                task_view.update(open_questions=state["open_questions"], limitations=state["limitations"],
+                                 requirement_assessments=state["assessed"],
+                                 hypotheses={k: v["hypotheses"] for k, v in state["decisions"].items()
+                                             if v.get("hypotheses")})
+            result = loop(answer, snapshot if building else doc, task_view, snapshot_path, out, deadline, args.max_turns,
                                    args.max_actions, journal)
         for ref in doc["sources"].values():
             source_bytes(original_root, ref)
@@ -255,8 +265,8 @@ def run(args):
     return handoff
 
 
-def arguments(commands):
-    parser = commands.add_parser("delegate-atomistic", help="Delegate one ready atomistic strategy task")
+def arguments(commands, name="delegate-atomistic"):
+    parser = commands.add_parser(name, help="Delegate one ready atomistic strategy task")
     parser.add_argument("--db", required=True, type=Path)
     parser.add_argument("--task", required=True)
     parser.add_argument("--assignment", required=True, type=Path)

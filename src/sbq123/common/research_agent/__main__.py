@@ -15,6 +15,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     session_commands.arguments(commands)
     atomistic.arguments(commands)
+    atomistic.arguments(commands, "construct-atomistic")
     atomistic_qualification.arguments(commands)
     diag = commands.add_parser("doctor")
     diag.add_argument("--model-config", required=True, type=Path)
@@ -38,7 +39,7 @@ def main():
     try:
         if args.command == "qualify-atomistic":
             return atomistic_qualification.cli(args)
-        if args.command == "delegate-atomistic":
+        if args.command in ("delegate-atomistic", "construct-atomistic"):
             result = atomistic.run(args)
             print(json.dumps(result))
             return 0 if result["status"] == "completed" else 2

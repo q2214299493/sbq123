@@ -13,12 +13,13 @@ MODEL_FIELDS = tuple(SCHEMA["properties"]["model"]["required"])
 VALIDATOR = Draft202012Validator(SCHEMA)
 
 
-def assignment(path, digest, state, task):
+def assignment(path, digest, state, task, *, construction=False):
     raw = bounded_bytes(path)
     if sha256_bytes(raw) != require_sha256(digest, label="director assignment"):
         raise Blocked("Assignment digest differs from the Director binding")
     doc = fields(decode(raw), "version", "session_id", "task", "fingerprint", "sources", "cards", "recipe")
-    if (doc["version"] != "atomistic-assignment/1" or doc["session_id"] != state["session_id"]
+    version = "atomistic-construction/1" if construction else "atomistic-assignment/1"
+    if (doc["version"] != version or doc["session_id"] != state["session_id"]
             or doc["task"] != task or doc["fingerprint"] != state["tasks"][task]["fingerprint"]):
         raise Blocked("Assignment belongs to different research work")
     for name in ("sources", "cards"):
@@ -29,6 +30,10 @@ def assignment(path, digest, state, task):
         fields(source, "path", "sha256")
         string(source["path"])
         require_sha256(source["sha256"], label=key)
+    if construction:
+        from .construction import validate_catalog
+        validate_catalog(doc)
+        return doc
     for key, card in doc["cards"].items():
         identifier(key)
         fields(card, "source", "claims", "note", "polarity")

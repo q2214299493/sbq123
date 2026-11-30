@@ -32,7 +32,11 @@ def create(path, state):
 
 @contextmanager
 def connection(path, mode):
-    uri = Path(path).resolve(strict=True).as_uri() + "?mode=" + mode
+    resolved = Path(path).resolve(strict=True)
+    # Windows can return an extended local drive path. SQLite treats its '?' as a URI authority.
+    if os.name == "nt" and resolved.drive.startswith("\\\\?\\") and resolved.drive[4:].endswith(":"):
+        resolved = Path(str(resolved)[4:])
+    uri = resolved.as_uri() + "?mode=" + mode
     with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         yield db
