@@ -1,8 +1,9 @@
 """Bounded construction from an assigned bulk cell using ASE and the AdsMind owner."""
 from io import StringIO
+from shutil import rmtree
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json
-from .contracts import Blocked, decode
+from .contracts import Blocked, decode, identifier
 
 
 def read_bulk(data, fmt):
@@ -92,11 +93,29 @@ def inspect_geometry(atoms, pair):
                 overlap_check="pass", geometry="unrelaxed", scientific_qualification="unresolved")
 
 
+def activate_construction_runtime():
+    from sbq123.common.compat import activate
+    try:
+        activate("mkm")
+    except ModuleNotFoundError as exc:
+        if exc.name != "sbq123.mkm":
+            raise
+        raise Blocked("construct-atomistic requires installed sbq123-common and sbq123-mkm wheels") from exc
+
+
+def group_species(slab):
+    """Map POSCAR indices back to ASE slab indices; slicing remaps atom arrays and constraints."""
+    groups = {}
+    for index, symbol in enumerate(slab.get_chemical_symbols()):
+        groups.setdefault(symbol, []).append(index)
+    order = [index for indices in groups.values() for index in indices]
+    return slab[order], order
+
+
 def construct(data, fmt, family, pair, miller, cut, root):
+    activate_construction_runtime()
     import numpy as np
     from ase.io import read, write
-    from sbq123.common.compat import activate
-    activate("mkm")
     from scripts.adsmind_lite.core import detect_surface_sites
     from scripts.runtime_resources import resource_path
 
@@ -104,7 +123,9 @@ def construct(data, fmt, family, pair, miller, cut, root):
     if not set(pair) <= set(bulk.get_chemical_symbols()):
         raise Blocked("Assigned elements absent from bulk source")
     slab, params = slab_from_bulk(bulk, miller, cut)
+    slab, poscar_to_slab = group_species(slab)
     validation = inspect_geometry(slab, pair)
+    validation["poscar_to_slab_index_0based"] = poscar_to_slab
     identity = sha256_json(dict(source=sha256_bytes(data), format=fmt, parameters=params))
     key = "slab_" + identity[:20]
     path = root / (key + ".vasp")
@@ -126,20 +147,56 @@ def construct(data, fmt, family, pair, miller, cut, root):
                                 geometry="unavailable until exact slab-bound site and motif review"))
 
 
-def reviewed_adsorption(assignment, snapshot, out, candidate):
-    """Delegate an explicitly assigned, hash-matched supported placement to the v0.4 owner."""
-    from .atomistic_geometry import generate
+def placement_rows(root, result_path):
     from .atomistic_contract import source_bytes
-    slab_ref = snapshot["sources"][assignment["slab"]]
-    if slab_ref["sha256"] != candidate["sha256"]:
-        raise Blocked("Adsorption assignment belongs to another slab")
-    from .atomistic import save
-    sub = out / "inputs" / (candidate["id"] + "-placement.json")
-    save(sub, dict(recipe=assignment, sources=snapshot["sources"]))
-    generate(sub, out / (candidate["id"] + "-adsorption"))
-    result_path = out / (candidate["id"] + "-adsorption") / "result.json"
     rows = decode(result_path.read_bytes())
+    if not isinstance(rows, dict) or not rows:
+        raise Blocked("Incomplete AdsMind placement result")
     for row in rows.values():
-        # Owner paths are relative to the output's parent.
-        source_bytes(out, row)
+        source_bytes(root, row)
     return rows
+
+
+def reviewed_adsorption(assignment, snapshot, out, candidate):
+    """Publish one verified placement for this candidate and exact input binding."""
+    from sbq123.common.artifacts.artifact_io import sha256_file, write_json_atomic
+    from .atomistic_contract import source_bytes
+    from .atomistic_geometry import generate_from_sources
+    # The original direct helper accepted a decoded default-layout snapshot.
+    if isinstance(snapshot, dict):
+        root, sources = out / "inputs", snapshot["sources"]
+    else:
+        root, sources = snapshot.parent, decode(snapshot.read_bytes())["sources"]
+    if sources[assignment["slab"]]["sha256"] != candidate["sha256"]:
+        raise Blocked("Adsorption assignment belongs to another slab")
+    key = identifier(candidate["id"])
+    subject = dict(recipe=assignment, sources=sources)
+    for ref in sources.values():
+        source_bytes(root, ref)
+
+    legacy = root / (key + "-placement.json")
+    old_result = out / (key + "-adsorption") / "result.json"
+    if old_result.is_file() and legacy.is_file() and decode(legacy.read_bytes()) == subject:
+        return placement_rows(out, old_result)
+
+    folder = out / (key + "-" + sha256_json(subject))
+    result = folder / "adsorption" / "result.json"
+    receipt = folder / "placement.json"
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        if not receipt.is_file() or decode(receipt.read_bytes()) != sha256_file(result):
+            raise Blocked("Existing placement is incomplete or changed; reconcile its records") from None
+        rows = placement_rows(folder, result)
+    else:
+        published = False
+        try:
+            generate_from_sources(root, sources, assignment, result.parent)
+            rows = placement_rows(folder, result)
+            write_json_atomic(receipt, sha256_file(result))
+            published = True
+        finally:
+            # Only this invocation can own the directory it created exclusively.
+            if not published:
+                rmtree(folder)
+    return {k: dict(row, path=folder.name + "/" + row["path"]) for k, row in rows.items()}

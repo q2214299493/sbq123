@@ -193,6 +193,10 @@ def command(op, args, reason):
 def run(args):
     if not (1 <= args.max_turns <= 16 and 1 <= args.max_actions <= 8 and 1 <= args.timeout_seconds <= 600):
         raise ValueError("Invalid delegation budget")
+    building = getattr(args, "command", None) == "construct-atomistic"
+    if building:
+        from .construction_geometry import activate_construction_runtime
+        activate_construction_runtime()
     path, key, out = args.db, identifier(args.task), args.out.resolve()
     state = session_store.inspect(path)
     row = session.rows(state).get(key)
@@ -200,7 +204,6 @@ def run(args):
         raise Blocked("Delegate an active session task in ready state")
     if row["identity"]["method"] != "atomistic_strategy":
         raise Blocked("Task does not declare the atomistic capability")
-    building = getattr(args, "command", None) == "construct-atomistic"
     if building:
         from .construction import INSTRUCTIONS as instructions, decision_loop as loop
     else:

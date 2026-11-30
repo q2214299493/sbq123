@@ -13,6 +13,8 @@
 
 ## Running the Specialist
 
+Install matching **sbq123-common and sbq123-mkm** runtime wheels in the same Python environment, together with ASE for geometry construction. For local wheel files run `python -m pip install PATH_TO_COMMON.whl PATH_TO_MKM.whl ase`. Both search and construction use the MKM compatibility inventory. A common-only installation returns a controlled `BLOCKED` response before delegation starts.
+
 Create or inspect an active Research Session with a ready task whose method is `atomistic_strategy`. Put the original natural-language question in the task objective. Give the Director a catalog of hash-bound source files and evidence cards. A construction assignment uses `atomistic-construction/1` and binds session ID, task ID and task fingerprint. Its bulk catalog declares the card, structure format, supported surface family and coordination elements. The catalog does not prescribe a Miller index, termination or candidate coordinates.
 
 Run `python -I -m sbq123.common.research_agent construct-atomistic --db SESSION --task TASK --assignment ASSIGNMENT --sha256 DIGEST --out NEW_DIR` and select either `--model-config FILE` or `--script FILE`. The existing delegation budgets apply. The support envelope is fully occupied, ordered three-dimensional bulk models up to 128 atoms, signed low-index cuts and up to four generated candidates per delegation. Read POSCAR, CIF or an ordered OPTIMADE record. The Director controls file bindings. The Specialist can search, inspect, choose cuts, compare and revise within one delegation.
@@ -28,6 +30,16 @@ ASE constructs three oriented bulk repeats with 8 Å of vacuum on each side. The
 AdsMind owns adsorption. Without an exact reviewed site manifest on a carbide it reports `explicit_site_label_required`. An optional placement recipe binds the slab and reviewed plan plus optional explicit site manifest by registered source ID. The existing placement owner validates its prerequisites, receipts and generated structures. The model supplies only a candidate ID. It cannot authorize an adsorption site, calculation, relaxation, stability judgment or active-site assignment.
 
 The session retains the original delegation, a completed/failed research-task receipt and the Director's return hash. Inspect `turns.json` for the actual sequential model inputs, transport evidence, outputs and rejected actions. On replay, compare scientific specification, model bytes, evidence hashes, turn inputs and gate decisions. Fresh session and live transport identifiers are run-specific.
+
+## Atom identity and reviewed placement
+
+The host groups the ASE slab by first occurrence of each element before validating contacts, writing POSCAR or detecting adsorption sites. Relative order within each element is stable. The Fe3C demonstration writes Fe C with counts 36 12. The zero-based `structural_validation.poscar_to_slab_index_0based` permutation maps each POSCAR atom to the original generated slab. Contact indices and ASE fixed-atom selections refer to the grouped structure. AdsMind uses one-based indices in its site manifests. Bulk inputs with constraints remain outside this construction capability. The logical cut ID is stable; use the actual POSCAR SHA-256 when binding coordinates or reviewed sites.
+
+Reviewed placement resolves sources beside the Director's snapshot. A completed placement is reused only after checking its bound artifacts. A failed attempt cleans up the new directory it claimed. Existing history is preserved. An incomplete directory left by a hard interruption requires reconciliation before reuse.
+
+## Scientific and portability limitations
+
+Competing phase claims remain individually sourced. The two faces of a bulk-truncated carbide slab may differ in composition and termination; this construction does not assess surface symmetry or stability. The reported near-face contact window includes subsurface atoms and periodic images. Contact counts cannot rank catalytic active sites. Raw floating-point parameters and serialized coordinates can produce different hashes across platforms; compare the source and geometry before rebinding evidence.
 
 ## Independent review question
 

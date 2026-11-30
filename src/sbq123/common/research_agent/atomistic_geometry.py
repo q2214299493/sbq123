@@ -9,6 +9,11 @@ from .contracts import Blocked, decode, identifier
 
 
 def generate(manifest, output):
+    doc = decode(manifest.read_bytes())
+    return generate_from_sources(manifest.parent, doc["sources"], doc["recipe"], output)
+
+
+def generate_from_sources(root, sources, recipe, output):
     # The parent supplies a private snapshot. The model supplies no paths or arguments.
     from sbq123.common.compat import activate
     activate("mkm")
@@ -16,9 +21,6 @@ def generate(manifest, output):
     from scripts.adsmind_lite.adsmind_common import require_ase_structure, write_json
     from scripts.runtime_resources import resource_path
 
-    root = manifest.parent
-    doc = decode(manifest.read_bytes())
-    sources, recipe = doc["sources"], doc["recipe"]
     data = {k: source_bytes(root, ref) for k, ref in sources.items()}
     plan = decode(data[recipe["plan"]])
     surface = identifier(plan["surface_name"])

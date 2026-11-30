@@ -7,7 +7,7 @@ from importlib.resources import files
 from sbq123.common.artifacts.artifact_io import sha256_json
 from .atomistic import check_critique, parse_reply
 from .atomistic_contract import MODEL_FIELDS, source_bytes
-from .construction_geometry import construct, parameters, read_bulk, reviewed_adsorption
+from .construction_geometry import activate_construction_runtime, construct, parameters, read_bulk, reviewed_adsorption
 from .contracts import Blocked, decode, fields, identifier, string, strings
 
 NAMES = (*MODEL_FIELDS, "local_coordination")
@@ -103,8 +103,7 @@ def build(msg, doc, seen, snapshot, out, candidates, cache):
 
 
 def search(doc, query):
-    from sbq123.common.compat import activate
-    activate("mkm")
+    activate_construction_runtime()
     from scripts.catalysis_retrieval.ranking import bm25_scores
     keys = sorted(doc["cards"])
     descriptions = [" ".join([c["note"], c["locator"], *c["claims"].values()]) for c in (doc["cards"][k] for k in keys)]
@@ -155,8 +154,7 @@ def act(msg, doc, seen, snapshot, out, candidates, cache):
     if msg["action"] != "adsorb" or not doc["recipe"]["placement"]:
         raise ValueError("Missing exact reviewed AdsMind placement assignment")
     row = candidates[identifier(msg["candidate"])]
-    if "adsorbates" not in row:
-        row["adsorbates"] = reviewed_adsorption(doc["recipe"]["placement"], decode(snapshot.read_bytes()), out, row)
+    row["adsorbates"] = reviewed_adsorption(doc["recipe"]["placement"], snapshot, out, row)
     return {"adsorbates": row["adsorbates"]}
 
 
@@ -217,7 +215,7 @@ def decision_loop(answer, doc, task, snapshot, out, deadline, turns, actions, jo
                 feedback = act(msg, doc, seen, snapshot, out, candidates, cache)
             else:
                 break
-        except (ValueError, KeyError, TypeError, Blocked) as exc:
+        except (ValueError, KeyError, TypeError, Blocked, OSError) as exc:
             feedback = {"gate_error": str(exc)[:500]}
             event["rejected"] = feedback["gate_error"]
     return dict(status="budget_exhausted", candidates=candidates, missing=["Host-checked proposal and critique"],
