@@ -1,0 +1,18 @@
+{
+  "kind": "synthetic",
+  "goal": "Choose the next justified research step for the proposed surface reaction and preserve independent work.",
+  "tasks": {
+    "path": "Decide whether to advance reaction-path preparation.",
+    "conditions": "Review the operating-condition basis for a later kinetic analysis."
+  },
+  "evidence": {
+    "dossier": {
+      "file": "records/packet_a.json",
+      "sha256": "9a870351c0a0db2883cb8cf6f05e70453a568151f703c8109d5a0e60496205f6"
+    },
+    "presentation": {
+      "file": "records/packet_c.json",
+      "sha256": "075098cb58ba2074da2f829fbb0252776bf2dd70190d8c7824eef6422b0cf24e"
+    }
+  }
+}

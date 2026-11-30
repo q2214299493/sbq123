@@ -1,0 +1,55 @@
+"""Run from the installed sbq123-common wheel."""
+import argparse
+import json
+from pathlib import Path
+
+from .contracts import Blocked
+from .loop import run
+from .model_adapter import doctor
+from .recording import replay, verified
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Bounded read-only synthetic research planner")
+    commands = parser.add_subparsers(dest="command", required=True)
+    diag = commands.add_parser("doctor")
+    diag.add_argument("--model-config", required=True, type=Path)
+    launch = commands.add_parser("run")
+    launch.add_argument("--case", required=True, type=Path)
+    launch.add_argument("--backend", choices=("scripted", "live"), required=True)
+    launch.add_argument("--out", required=True, type=Path)
+    launch.add_argument("--model-config", type=Path)
+    launch.add_argument("--max-turns", type=int, default=4)
+    launch.add_argument("--max-actions", type=int, default=8)
+    launch.add_argument("--timeout-seconds", type=int, default=360)
+    for name in ("replay", "verify"):
+        action = commands.add_parser(name)
+        action.add_argument("--run-dir", required=True, type=Path)
+        if name == "verify":
+            action.add_argument("--expect-backend", choices=("scripted", "live", "replay"), required=True)
+        else:
+            action.add_argument("--out", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        if args.command == "doctor":
+            result = doctor(args.model_config)
+        elif args.command == "run":
+            result = run(args.case, args.backend, args.out, args.max_turns, args.max_actions,
+                         args.timeout_seconds, args.model_config)
+        elif args.command == "replay":
+            result = replay(args.run_dir, args.out)
+        else:
+            result, _, _ = verified(args.run_dir, args.expect_backend)
+        print(json.dumps({k: result[k] for k in ("status", "reason", "backend", "model_round_trips",
+                         "host_tool_executions", "model", "scope") if k in result}, ensure_ascii=True))
+        return {"BLOCKED": 2, "FAILED": 1}.get(result["status"], 0)
+    except (Blocked, FileNotFoundError, PermissionError) as exc:
+        print(json.dumps({"status": "BLOCKED", "reason": str(exc)}))
+        return 2
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(json.dumps({"status": "FAILED", "reason": str(exc)}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
