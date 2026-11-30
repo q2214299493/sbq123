@@ -2,6 +2,10 @@
 
 The common wheel supplies a bounded Supervisor for synthetic research planning. It sends the research goal, open tasks, evidence IDs and previous observations to a model. The host accepts two read operations, `list` and `read`. Each read resolves a registered file within the case directory and checks the bytes against its declared SHA-256. The final plan accounts for every task and cites retrieved evidence.
 
+## Delegated atomistic strategy (v0.4)
+
+The Director can delegate a bounded structure comparison to the Atomistic Strategy Specialist. See [the capability audit, model contract and Fe(110) example](ATOMISTIC.md).
+
 ## Persistent research sessions (v0.3)
 
 The session CLI checkpoints tasks, evidence references and hypotheses across process exits. For commands, storage guarantees and lifecycle transitions, see the [research session contract](SESSION.md).

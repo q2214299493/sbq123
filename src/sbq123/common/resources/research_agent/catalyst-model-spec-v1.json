@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CatalystModelSpec",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": "CatalystModelSpec/1"
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "catalyst_identity": {
+          "$ref": "#/$defs/field"
+        },
+        "active_phase": {
+          "$ref": "#/$defs/field"
+        },
+        "active_site_description": {
+          "$ref": "#/$defs/field"
+        },
+        "active_site_hypothesis": {
+          "$ref": "#/$defs/field"
+        },
+        "crystal_structure_reference": {
+          "$ref": "#/$defs/field"
+        },
+        "structure_provenance": {
+          "$ref": "#/$defs/field"
+        },
+        "surface_orientation": {
+          "$ref": "#/$defs/field"
+        },
+        "surface_termination": {
+          "$ref": "#/$defs/field"
+        },
+        "defects": {
+          "$ref": "#/$defs/field"
+        },
+        "adsorbates": {
+          "$ref": "#/$defs/field"
+        },
+        "coverage": {
+          "$ref": "#/$defs/field"
+        },
+        "calculation_purpose": {
+          "$ref": "#/$defs/field"
+        }
+      },
+      "required": [
+        "catalyst_identity",
+        "active_phase",
+        "active_site_description",
+        "active_site_hypothesis",
+        "crystal_structure_reference",
+        "structure_provenance",
+        "surface_orientation",
+        "surface_termination",
+        "defects",
+        "adsorbates",
+        "coverage",
+        "calculation_purpose"
+      ],
+      "additionalProperties": false
+    },
+    "supporting_evidence": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 600,
+        "pattern": "\\S"
+      },
+      "uniqueItems": true,
+      "maxItems": 32
+    },
+    "contradicting_evidence": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 600,
+        "pattern": "\\S"
+      },
+      "uniqueItems": true,
+      "maxItems": 32
+    },
+    "unresolved_fields": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "catalyst_identity",
+          "active_phase",
+          "active_site_description",
+          "active_site_hypothesis",
+          "crystal_structure_reference",
+          "structure_provenance",
+          "surface_orientation",
+          "surface_termination",
+          "defects",
+          "adsorbates",
+          "coverage",
+          "calculation_purpose"
+        ]
+      },
+      "uniqueItems": true,
+      "maxItems": 32
+    },
+    "candidate_models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600,
+            "pattern": "\\S"
+          },
+          "comparison": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id",
+          "comparison"
+        ],
+        "additionalProperties": false
+      },
+      "uniqueItems": true,
+      "maxItems": 32,
+      "minItems": 1
+    }
+  },
+  "required": [
+    "version",
+    "model",
+    "supporting_evidence",
+    "contradicting_evidence",
+    "unresolved_fields",
+    "candidate_models"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "field": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "documented",
+            "hypothesis",
+            "unknown"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 600,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basis": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600,
+            "pattern": "\\S"
+          },
+          "uniqueItems": true,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "status",
+        "value",
+        "basis"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
