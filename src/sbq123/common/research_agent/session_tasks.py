@@ -25,6 +25,8 @@ def conditions(values):
         identifier(name)
         fields(item, "value", "unit")
         value = item["value"]
+        if isinstance(value, str) and not value.strip():
+            raise ValueError("Condition value must be nonempty")
         if isinstance(value, float):
             if not isfinite(value):
                 raise ValueError("Condition must be finite")
@@ -92,7 +94,7 @@ def dependencies(tasks, key, requires):
 
 def supersede(tasks, key, replacement):
     task = tasks[key]
-    if key == replacement or task["phase"] in ("running", "superseded") or tasks[replacement]["phase"] in TERMINAL:
+    if key == replacement or task["phase"] in ("running", "completed", "superseded") or tasks[replacement]["phase"] in TERMINAL:
         raise ValueError("Invalid replacement or task state")
     for item in tasks.values():
         if key in item["depends_on"] and item["phase"] not in TERMINAL:

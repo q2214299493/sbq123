@@ -50,6 +50,8 @@ def validate_refs(state, case, keys):
 
 
 def task_evidence(state, key):
+    if key not in state["tasks"]:
+        raise ValueError("Unknown research task")
     task = state["tasks"][key]
     refs = set(task["identity"]["evidence"])
     for requirement in task["requirements"]:
@@ -266,7 +268,8 @@ def extend_case(state, case, filename):
 
 def registry_observation(task, params):
     fields(params, "registry", "job_record_id", "status_event_id")
-    path = Path(params["registry"]).resolve(strict=True)
+    calculation_id = required_text(task.get("calculation_id"), "Registry calculation identity")
+    path = Path(string(params["registry"])).resolve(strict=True)
     job_id = required_text(params["job_record_id"], "job identity")
     if type(params["status_event_id"]) is not int:
         raise ValueError("Expected integer registry event ID")
@@ -276,24 +279,38 @@ def registry_observation(task, params):
             FROM jobs j JOIN job_status_history h ON h.job_record_id=j.job_record_id
             WHERE j.job_record_id=? ORDER BY h.status_event_id DESC LIMIT 1
         """, (job_id,)).fetchone()
-    if not row or row[:2] != (task["calculation_id"], params["status_event_id"]):
+    if not row or row[:2] != (calculation_id, params["status_event_id"]):
         raise Blocked("Calculation/job identity or latest registry observation differs")
     timestamp(row[3], "Registry observation")
     status = {"RUN": "running", "RUNNING": "running", "DONE": "finished",
               "EXIT": "failed", "FAILED": "failed", "CANCELLED": "cancelled"}.get(row[2], "unknown")
-    return dict(registry=str(path), job_record_id=job_id, status_event_id=row[1], sha256=sha256_json(list(row)),
+    return dict(authority="calculation_registry", registry=str(path), job_record_id=job_id, status_event_id=row[1], sha256=sha256_json(list(row)),
                 source_id=job_id, status=status)
 
 
 def execution_observation(task, key, params):
-    previous = task["execution"] or {}
-    if "registry" in previous and (params.get("job_record_id") != previous["job_record_id"] or
-                                   Path(params.get("registry", "")).resolve() != Path(previous["registry"])):
-        raise Blocked("Execution observation belongs to another registry job")
+    if not isinstance(params, dict):
+        raise ValueError("Expected an execution observation object")
+    if "authority" in params:
+        expected = "calculation_registry" if "registry" in params else "operator_receipt"
+        if params["authority"] != expected:
+            raise ValueError("Execution authority does not match its reference")
+        params = {k: v for k, v in params.items() if k != "authority"}
+    previous = task["execution"]
+    if isinstance(previous, dict) and ("registry" in previous or previous.get("authority") == "calculation_registry"):
+        if "registry" not in params:
+            raise Blocked("Execution observation belongs to another registry job")
+        for field in ("registry", "job_record_id"):
+            pinned = previous.get(field)
+            if isinstance(pinned, str) and pinned.strip():
+                value = string(params.get(field))
+                same = Path(value).resolve() == Path(pinned) if field == "registry" else value == pinned
+                if not same:
+                    raise Blocked("Execution observation belongs to another registry job")
     if "registry" in params:
         return registry_observation(task, params)
     fields(params, "path", "sha256")
-    path = Path(params["path"]).resolve(strict=True)
+    path = Path(string(params["path"])).resolve(strict=True)
     data = bounded_bytes(path)
     digest = sha256_bytes(data)
     if digest != require_sha256(params["sha256"], label="execution observation"):
@@ -301,17 +318,36 @@ def execution_observation(task, key, params):
     doc = fields(decode(data), "source_id", "subject", "status")
     if doc["subject"] != (task["calculation_id"] or key):
         raise ValueError("Execution observation belongs to another subject")
-    if doc["status"] not in {"unknown", "running", "finished", "failed", "cancelled"}:
+    if doc["status"] not in ("unknown", "running", "finished", "failed", "cancelled"):
         raise ValueError("Invalid owner-reported execution status")
-    return {"path": str(path), "sha256": digest, "source_id": required_text(doc["source_id"], "execution observation"), "status": doc["status"]}
+    return {"authority": "operator_receipt", "path": str(path), "sha256": digest, "source_id": required_text(doc["source_id"], "execution observation"), "status": doc["status"]}
+
+
+# Persisted schema 1 had two disjoint observation shapes before authority was explicit.
+OBSERVATION_KEYS = {"calculation_registry": ("registry", "job_record_id", "status_event_id"),
+                    "operator_receipt": ("path", "sha256")}
+
+
+def observation_authority(task):
+    entry = task["execution"]
+    if not isinstance(entry, dict):
+        raise ValueError("Expected a stored execution observation object")
+    for authority, keys in OBSERVATION_KEYS.items():
+        if entry.get("authority", authority) == authority and (
+            entry.keys() - {"authority"} == {*keys, "source_id", "sha256", "status"}
+        ):
+            if authority == "calculation_registry":
+                required_text(task.get("calculation_id"), "Registry calculation identity")
+            return authority
+    raise Blocked("Unknown or inconsistent execution authority; reconcile explicitly")
 
 
 def verify_execution(task, key):
     entry = task["execution"]
-    if entry:
-        keys = ("registry", "job_record_id", "status_event_id") if "registry" in entry else ("path", "sha256")
-        current = execution_observation(task, key, {k: entry[k] for k in keys})
-        if current != entry:
+    if entry is not None:
+        authority = observation_authority(task)
+        current = execution_observation(task, key, {k: entry[k] for k in OBSERVATION_KEYS[authority]})
+        if current != {**entry, "authority": authority}:
             raise Blocked("Execution observation no longer matches checkpoint")
 
 
@@ -319,7 +355,7 @@ def task_command(state, op, args, case):
     tasks = state["tasks"]
     if op == "add-task":
         return session_tasks.add(tasks, args, state["evidence"], case.planning["requirements"])
-    key = identifier(args["task"])
+    key = identifier(args.get("task"))
     if key not in tasks:
         raise ValueError("Unknown research task")
     task = tasks[key]

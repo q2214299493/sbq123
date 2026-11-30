@@ -43,6 +43,8 @@ def load(db):
     if row is None or sha256_bytes(row[0]) != row[1]:
         raise ValueError("Missing or corrupt session checkpoint")
     state = decode(row[0])
+    if not isinstance(state, dict):
+        raise ValueError("Expected a session checkpoint object")
     if state.get("schema_version") != SCHEMA:
         raise ValueError("Unsupported research session schema")
     return state

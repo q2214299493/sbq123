@@ -391,3 +391,151 @@ class Sessions(unittest.TestCase):
         current = self.cli("resume")
         self.assertEqual(current["result"]["requires_reconciliation"], ["path"])
         self.assertEqual(self.state()["tasks"]["path"]["calculation_id"], "calc-7")
+
+    def audit_registry(self, calculation):
+        reg = self.root / "audit-registry.db"
+        with closing(sqlite3.connect(reg)) as db, db:
+            db.executescript("CREATE TABLE jobs(job_record_id, calculation_id);"
+                             "CREATE TABLE job_status_history(job_record_id, status_event_id, scheduler_status, checked_at);"
+                             "INSERT INTO job_status_history VALUES('job',1,'DONE','2026-11-30T09:00:00Z');")
+            db.execute("INSERT INTO jobs VALUES('job',?)", (calculation,))
+        return {"registry": str(reg), "job_record_id": "job", "status_event_id": 1}
+
+    def test_audit_registry_identity(self):
+        ref = self.audit_registry("calc-A")
+        digest = hashlib.sha256(Path(ref["registry"]).read_bytes()).hexdigest()
+        for task in ({}, {"calculation_id": None}, {"calculation_id": ""}, {"calculation_id": "  "}):
+            with self.subTest(task=task), self.assertRaisesRegex(ValueError, "calculation identity"):
+                session.registry_observation(task, ref)
+        for calc in ("calc-B", "calc-a", " calc-A"):
+            with self.subTest(calc=calc), self.assertRaises(Blocked):
+                session.registry_observation({"calculation_id": calc}, ref)
+        obs = session.registry_observation({"calculation_id": "calc-A"}, ref)
+        self.assertEqual((obs["authority"], obs["source_id"], obs["status"]), ("calculation_registry", "job", "finished"))
+        self.assertEqual(hashlib.sha256(Path(ref["registry"]).read_bytes()).hexdigest(), digest)
+
+    def test_audit_sql_null_cannot_reconcile(self):
+        ref = self.audit_registry(None)
+        self.phase("path", "ready")
+        self.phase("path", "running")
+        before = self.state()
+        with self.assertRaises(ValueError):
+            self.reconcile("path", ref)
+        with self.assertRaises(Blocked):
+            session.registry_observation({"calculation_id": "calc-A"}, ref)
+        self.assertEqual(self.state(), before)
+
+    def test_audit_completed_chain_is_immutable(self):
+        self.register("dependent", requires=["path"])
+        self.register("replacement")
+        for key in ("path", "dependent"):
+            self.phase(key, "ready")
+            self.phase(key, "running")
+            with self.assertRaises(ValueError):
+                self.apply("supersede", {"task": key, "replacement": "replacement"})
+            self.reconcile(key, self.observation(key, "finished"))
+            self.phase(key, "completed")
+        last = self.state()
+        version = session.inspect(self.db, last["plan_version"])
+        for key in ("path", "dependent"):
+            with self.assertRaises(ValueError):
+                self.apply("supersede", {"task": key, "replacement": "replacement"})
+        self.assertEqual(self.state(), last)
+        self.assertEqual(session.inspect(self.db, last["plan_version"]), version)
+        self.assertEqual(last["tasks"]["dependent"]["depends_on"], ["path"])
+        self.assertEqual(last["tasks"]["path"]["execution"]["status"], "finished")
+
+    def test_audit_supersede_open_work_preserves_independent_branch(self):
+        self.register("replacement")
+        self.register("independent")
+        original = self.state()["tasks"]["independent"]
+        self.phase("conditions", "ready")
+        for key in ("path", "conditions"):
+            self.apply("supersede", {"task": key, "replacement": "replacement"})
+            self.assertEqual(self.state()["tasks"][key]["phase"], "superseded")
+        self.assertEqual(self.state()["tasks"]["independent"], original)
+
+    def test_audit_legacy_registry_binding_on_resume(self):
+        ref = self.audit_registry("calc-A")
+        self.phase("path", "ready")
+        self.phase("path", "running", "calc-A")
+        self.reconcile("path", ref)
+        session_store.update(self.db, lambda s: s["tasks"]["path"]["execution"].pop("authority"))
+        old = self.state()
+        session.verify_execution(old["tasks"]["path"], "path")
+        result = self.cli("resume")["result"]
+        self.assertEqual(result["legacy_authorities"], {"path": "calculation_registry"})
+        self.assertFalse(result["execution_issues"])
+        self.assertEqual(self.state()["tasks"]["path"]["execution"], old["tasks"]["path"]["execution"])
+        with self.assertRaises(Blocked):
+            self.reconcile("path", self.observation("calc-A", "finished"))
+        self.reconcile("path", ref)
+        self.assertEqual(self.state()["tasks"]["path"]["execution"]["authority"], "calculation_registry")
+
+    def test_audit_operator_receipt_and_legacy_verification(self):
+        self.phase("path", "ready")
+        self.phase("path", "running", "calc-A")
+        ref = self.observation("calc-A", "finished")
+        self.reconcile("path", dict(ref, authority="operator_receipt"))
+        obs = self.state()["tasks"]["path"]["execution"]
+        self.assertEqual((obs["authority"], obs["sha256"], obs["source_id"], obs["status"]),
+                         ("operator_receipt", ref["sha256"], "manual-review", "finished"))
+        session_store.update(self.db, lambda s: s["tasks"]["path"]["execution"].pop("authority"))
+        self.assertEqual(self.cli("resume")["result"]["legacy_authorities"], {"path": "operator_receipt"})
+        Path(ref["path"]).write_bytes(b"{}")
+        self.assertIn("path", self.cli("resume")["result"]["execution_issues"])
+        with self.assertRaises(Blocked):
+            self.phase("path", "completed")
+
+    def test_audit_unclassified_observations_require_explicit_reconcile(self):
+        self.phase("path", "ready")
+        self.phase("path", "running", "calc-A")
+        ref = self.observation("calc-A", "finished")
+        self.reconcile("path", ref)
+        entry = self.state()["tasks"]["path"]["execution"]
+        old = {k: v for k, v in entry.items() if k != "authority"}
+        for invalid in (dict(old, authority="unknown"), dict(old, authority="calculation_registry"),
+                        dict(old, status_event_id=2), {}, ["not an object"]):
+            with self.subTest(invalid=invalid):
+                session_store.update(self.db, lambda s: s["tasks"]["path"].update(execution=invalid))
+                with self.assertRaises((ValueError, Blocked)):
+                    session.verify_execution(self.state()["tasks"]["path"], "path")
+                result = self.cli("resume")["result"]
+                self.assertIn("path", result["execution_issues"])
+                self.assertNotIn("path", result["legacy_authorities"])
+                self.assertEqual(result["requires_reconciliation"], ["path"])
+                self.assertEqual(self.state()["tasks"]["path"]["execution"], invalid)
+                with self.assertRaises((ValueError, Blocked)):
+                    self.phase("path", "completed")
+        self.reconcile("path", ref)
+        self.phase("path", "completed")
+
+    def test_audit_malformed_cli_requests_are_atomic(self):
+        self.phase("path", "ready")
+        self.phase("path", "running", "calc-A")
+        old = self.state()
+        requests = [command("transition", {"task": "absent", "to": "ready", "calculation_id": None})]
+        for value in ([], None, 7, "receipt", {}, {"path": 12, "sha256": "0"*64},
+                      {"path": "irrelevant", "sha256": "0"*64, "authority": "unknown"}):
+            requests.append(command("reconcile", {"task": "path", "observation": value}))
+        for path in ([], 1, False, None, {}, "", "   "):
+            requests.append(command("reconcile", {"task": "path", "observation": {
+                "registry": path, "job_record_id": "job", "status_event_id": 1}}))
+        for blank in ("", "   "):
+            requests.append(command("add-task", declaration("invalid", conditions={"phase": {"value": blank, "unit": "1"}})))
+        input_file = self.root / "invalid.json"
+        for item in requests:
+            with self.subTest(item=item):
+                input_file.write_text(json.dumps(item))
+                result = self.cli("apply", "--input", input_file, code=1)
+                self.assertEqual(result["status"], "FAILED")
+                if item["op"] == "transition":
+                    self.assertEqual(result["reason"], "Unknown research task")
+        self.assertEqual(self.state(), old)
+
+    def test_audit_checkpoint_requires_json_object(self):
+        for state in ([], None, 17, "invalid"):
+            data = json.dumps(state).encode()
+            with closing(sqlite3.connect(self.db)) as db, db:
+                db.execute("UPDATE session SET body=?, digest=?", (data, hashlib.sha256(data).hexdigest()))
+            self.assertEqual(self.cli("inspect", code=1)["reason"], "Expected a session checkpoint object")

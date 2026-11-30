@@ -19,11 +19,24 @@ def resume(state, case):
         except (OSError, ValueError, Blocked) as exc:
             issues[key] = str(exc)
     state["evidence_issues"] = issues
-    for task in state["tasks"].values():
-        if task["phase"] == "running":
+    execution_issues, legacy_authorities = {}, {}
+    for key, task in state["tasks"].items():
+        running = task["phase"] == "running"
+        if running:
             task["reconciliation_required"] = True
+        entry = task["execution"]
+        if entry is not None:
+            try:
+                authority = session.observation_authority(task)
+                if running:
+                    session.verify_execution(task, key)
+                if "authority" not in entry:
+                    legacy_authorities[key] = authority
+            except (OSError, ValueError, Blocked, sqlite3.Error) as exc:
+                execution_issues[key] = str(exc)
     state["status"] = "active"
-    return {"evidence_issues": issues, "requires_reconciliation": [
+    return {"evidence_issues": issues, "execution_issues": execution_issues,
+            "legacy_authorities": legacy_authorities, "requires_reconciliation": [
         k for k, t in state["tasks"].items() if t["reconciliation_required"]]}
 
 
@@ -65,11 +78,11 @@ def dispatch(state, command):
     else:
         keys = args.get("evidence", [])
         if op == "transition" and args.get("to") in ("ready", "running", "completed"):
-            key = identifier(args["task"])
+            key = identifier(args.get("task"))
             keys = session.task_evidence(state, key)
             if set(keys).intersection(state.get("evidence_issues", {})):
                 raise Blocked("Task source requires reconciliation; restore the evidence and resume")
-        session.validate_refs(state, case, ids(list(keys), state["evidence"]))
+        session.validate_refs(state, case, ids(keys, state["evidence"]))
         trigger.update({k: state["evidence"][k] for k in keys})
         result = session.task_command(state, op, args, case)
         if op in ("reconcile", "transition") and state["tasks"][result]["execution"]:
