@@ -1,0 +1,47 @@
+{
+  "kind": "synthetic",
+  "goal": "Choose the next justified research step for the proposed surface reaction and preserve independent work.",
+  "tasks": {
+    "path": "Decide whether to advance reaction-path preparation.",
+    "conditions": "Review the operating-condition basis for a later kinetic analysis."
+  },
+  "evidence": {
+    "intake": {
+      "file": "records/intake.json",
+      "sha256": "7f343a0dcfec4cad71670f87ebb9b36faf89eedf728ed2ea2eb3b63e82baf522"
+    },
+    "review": {
+      "file": "records/review.json",
+      "sha256": "483ee8dfa7a9ca7b2c63353f615d23ba07149a3ef2135979414924f589e9b54e"
+    },
+    "crosscheck": {
+      "file": "records/crosscheck.json",
+      "sha256": "601e03ff1c6d418d1b6d8d2934c90af59d8beb33e9d327e1b39c09f4a7b0e8bb"
+    }
+  },
+  "planning": {
+    "requirements": {
+      "endpoint_mapping": "Compatible product and initial endpoint mapping",
+      "conditions_review": "Reviewed operating conditions and units"
+    },
+    "dependencies": {
+      "path": [
+        "endpoint_mapping"
+      ],
+      "conditions": [
+        "conditions_review"
+      ]
+    },
+    "batches": [
+      [
+        "intake"
+      ],
+      [
+        "review"
+      ],
+      [
+        "crosscheck"
+      ]
+    ]
+  }
+}

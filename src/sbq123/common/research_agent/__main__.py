@@ -19,6 +19,7 @@ def main():
     launch.add_argument("--backend", choices=("scripted", "live"), required=True)
     launch.add_argument("--out", required=True, type=Path)
     launch.add_argument("--model-config", type=Path)
+    launch.add_argument("--script", type=Path, help="External model messages for adaptive scripted tests")
     launch.add_argument("--max-turns", type=int, default=4)
     launch.add_argument("--max-actions", type=int, default=8)
     launch.add_argument("--timeout-seconds", type=int, default=360)
@@ -35,7 +36,7 @@ def main():
             result = doctor(args.model_config)
         elif args.command == "run":
             result = run(args.case, args.backend, args.out, args.max_turns, args.max_actions,
-                         args.timeout_seconds, args.model_config)
+                         args.timeout_seconds, args.model_config, args.script)
         elif args.command == "replay":
             result = replay(args.run_dir, args.out)
         else:

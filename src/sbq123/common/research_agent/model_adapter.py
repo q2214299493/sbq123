@@ -14,6 +14,7 @@ from pathlib import Path
 from sbq123.common.artifacts.artifact_io import sha256_json
 from .contracts import Blocked, decode, fields, string
 from .tools import TOOLS
+from .planning import model_input
 
 PROTOCOL = (
     'You plan synthetic research, with no native tools. Reply with one JSON object only. '
@@ -29,6 +30,8 @@ PROTOCOL = (
 
 
 def prompt(state, catalog):
+    if "protocol" in state:
+        return model_input(state, TOOLS)
     return {"instructions": PROTOCOL, "tools": TOOLS, "registered_ids": sorted(catalog), "state": state}
 
 
@@ -149,12 +152,12 @@ def doctor(path):
 
 
 @contextmanager
-def live_session(settings, deadline):
+def live_session(settings, deadline, instructions=PROTOCOL):
     cfg, servers = settings
     with channel(cfg, servers, deadline) as (rpc, empty):
         thread = rpc.call("thread/start", {"cwd": empty, "model": cfg["model"], "ephemeral": True,
                           "approvalPolicy": "never", "sandbox": "read-only", "environments": [],
-                          "selectedCapabilityRoots": [], "dynamicTools": [], "baseInstructions": PROTOCOL,
+                          "selectedCapabilityRoots": [], "dynamicTools": [], "baseInstructions": instructions,
                           "allowProviderModelFallback": False})
         thread_id = thread["thread"]["id"]
         if thread.get("model") != cfg["model"]:

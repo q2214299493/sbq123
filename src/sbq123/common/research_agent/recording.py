@@ -4,9 +4,9 @@ import time
 from pathlib import Path
 
 from sbq123.common.artifacts.artifact_io import sha256_file, sha256_json, write_json_exclusive
-from .contracts import Blocked, decode, message
+from .contracts import Blocked, decode
 from .model_adapter import prompt
-from .state import apply_final, initial, observe
+from .state import handle_proposal, initial, observe, read_requested
 from .tools import Case, TOOLS
 
 ARTIFACTS = ("journal.jsonl", "research_state.json", "final.md")
@@ -31,6 +31,11 @@ def summary(state, status, reason):
     lines = [f"# {status}", "", state.get("judgment") or reason, ""]
     for row in state.get("plan", []):
         lines.append(f"- {row['task']} ({row['status']}) — {row['next_step']} [{', '.join(row['because'])}]")
+    for task, decision in state.get("decisions", {}).items():
+        lines.extend([f"## {task}", "", decision["interpretation"], "",
+                      f"Selected: {decision['selected'] or 'no feasible action'}. {decision['rationale']}", ""])
+        lines.extend(f"- {a['id']} ({a['category']}) — {a['tradeoff']}; blockers: {a['blockers']}"
+                     for a in decision["alternatives"])
     for question in state.get("open_questions", []):
         lines.append("- Open question — " + question)
     return "\n".join(lines) + "\n"
@@ -68,14 +73,13 @@ def reconstruct(receipt, events, expected):
             identities.add(identity)
         elif transport is not None:
             raise ValueError("Scripted run contains live identity")
-        reply = message(decode(row["raw"]))
+        reply = decode(row["raw"])
         rounds += 1
         index += 1
-        if reply["type"] == "final":
-            apply_final(state, reply)
-            final = True
-        else:
-            observation = case.execute(reply)
+        done = handle_proposal(state, reply)
+        final = done is True
+        if done is None:
+            observation = read_requested(case, state, reply)
             if index == len(events) or events[index] != {"event": "observation", "request": reply,
                                                       "result": observation}:
                 raise ValueError("Host observation or source mismatch")
@@ -92,6 +96,8 @@ def reconstruct(receipt, events, expected):
 def verified(directory, expected):
     root = Path(directory).resolve(strict=True)
     receipt = decode((root / "run_receipt.json").read_bytes())
+    if receipt["status"] not in ("COMPLETED", "BLOCKED", "FAILED"):
+        raise ValueError("Unknown receipt status")
     if receipt["backend"] != expected or receipt["artifacts"] != {n: sha256_file(root / n) for n in ARTIFACTS}:
         raise ValueError("Backend or artifact digest mismatch")
     if receipt["source"] != source_id() or receipt["tools"] != sha256_json(TOOLS):
