@@ -134,15 +134,13 @@ def test_structure_kind_is_descriptive(request_files, tmp_path, purpose):
     assert result["structure_kind"] == purpose and result["index_map"][1]["index"] == 2
 
 
-@pytest.mark.parametrize("kind,claim_type", [("direct_literature", "literature_claim"), ("existing_calculation", "calculated_result")])
-def test_reviewed_evidence_binds_structure_and_setting(kind, claim_type):
+def reviewed_record(kind, claim_type, raw=b"reference coordinates", relationship="supports", claim_id="fixture"):
     from sbq123.common.research_agent.construction_geometry import activate_construction_runtime
 
     activate_construction_runtime()
     from scripts.adsmind_lite.evidence_lifecycle import review_subject
     from scripts.artifact_io import sha256_json
 
-    raw = b"reference coordinates"
     context = dict(phase="synthetic", setting="original", facet="001", conditions="fixture", motif="edge")
     target = dict(context, structure_sha256=sha256(raw).hexdigest())
     note = "Synthetic review binding for software verification."
@@ -151,12 +149,12 @@ def test_reviewed_evidence_binds_structure_and_setting(kind, claim_type):
     domain = "surface_adsorption"
     ev = dict(
         claim=dict(
-            id="fixture",
+            id=claim_id,
             type=claim_type,
             statement=note,
             source_reference="fixture",
             status="reported",
-            evidence_relationship="supports",
+            evidence_relationship=relationship,
             scope=scope,
             domain=domain,
             compatibility=target,
@@ -176,7 +174,167 @@ def test_reviewed_evidence_binds_structure_and_setting(kind, claim_type):
     ev["transfer"] = dict(compatibility=target, scope=scope, domain=domain, review_sha256=sha256_json(ev["review"]))
     row = dict(context=context, structure="coords", motif="edge", evidence=[dict(kind=kind, source="record", note="Caller gloss")])
     sources = {"coords": raw, "record": json.dumps(ev).encode()}
-    assert review.evidence_rows(row, sources)[0]["note"] == note
-    context["setting"] = "another"
+    return row, sources
+
+
+@pytest.mark.parametrize("kind,claim_type", [("direct_literature", "literature_claim"), ("existing_calculation", "calculated_result")])
+def test_reviewed_evidence_binds_structure_and_setting(kind, claim_type):
+    row, sources = reviewed_record(kind, claim_type)
+    assert review.evidence_rows(row, sources)[0]["note"] == "Synthetic review binding for software verification."
+    row["context"]["setting"] = "another"
     with pytest.raises(ValueError, match="compatibility mismatch"):
         review.evidence_rows(row, sources)
+
+
+@pytest.mark.parametrize(
+    "kind,claim_type,dimension,positive",
+    [
+        ("direct_literature", "literature_claim", "literature_support", "direct reviewed"),
+        ("existing_calculation", "calculated_result", "existing_calculation_support", "reviewed matching claim"),
+    ],
+)
+@pytest.mark.parametrize(
+    "relationships",
+    [("supports",), ("contradicts",), ("refutes",), ("disputes",), ("opposes",), ("supports", "contradicts"), ("extracted_from_source",)],
+)
+def test_review_relationship_disposition(request_files, tmp_path, kind, claim_type, dimension, positive, relationships):
+    raw = (tmp_path / "slab.vasp").read_bytes()
+    row = dict(request_files["candidates"][0], structure="coords", evidence=[])
+    sources = {"coords": raw}
+    for i, relationship in enumerate(relationships):
+        key = f"claim{i}"
+        bound, refs = reviewed_record(kind, claim_type, raw, relationship, key)
+        row["context"] = bound["context"]
+        row["evidence"].append(dict(kind=kind, source=key, note="test"))
+        sources[key] = refs["record"]
+    _, result = review.assess_row(row, sources)
+    supporting = relationships == ("supports",)
+    status = positive if supporting else "contradicting reviewed evidence"
+    if len(relationships) > 1:
+        status = "contested"
+    elif relationships == ("extracted_from_source",):
+        status = "unclassified reviewed relationship"
+    assert result["dimensions"][dimension] == status
+    assert result["disposition"] == ("recommended_for_review" if supporting else "caution")
+    assert [e["evidence_relationship"] for e in result["evidence"]] == list(relationships)
+    for i, e in enumerate(result["evidence"]):
+        assert e["claim_id"] == e["source"] == f"claim{i}"
+        assert e["sha256"] == sha256(sources[e["source"]]).hexdigest()
+
+
+@pytest.mark.parametrize("flag", [None, False, "true", 1, True])
+def test_bound_site_owner_status(request_files, tmp_path, flag):
+    from sbq123.common.research_agent.construction_geometry import activate_construction_runtime
+
+    activate_construction_runtime()
+    raw = (tmp_path / "slab.vasp").read_bytes()
+    row = dict(request_files["candidates"][0], site_manifest="sites", site_id="site", explicitly_validated=True)
+    site = dict(site_class="edge", site_id="site", fractional_xy=[0, 1 / 6], support_indices_1based=[1, 2])
+    if flag is not None:
+        site["explicitly_validated"] = flag
+    doc = dict(clean_slab_sha256=sha256(raw).hexdigest(), explicit_sites=[site])
+    _, result = review.assess_row(row, {"slab": raw, "sites": json.dumps(doc).encode()})
+    assert result["site_manifest_entry"]["explicitly_validated"] is (flag is True)
+    assert result["disposition"] == ("recommended_for_review" if flag is True else "caution")
+    assert result["geometry"]["support"] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    "override,message",
+    [
+        ({}, None),
+        ({"slab_atom_count": 2}, "count"),
+        ({"motif_id": "another"}, "motif"),
+        ({"initial_structure_sha256": "0" * 64}, "structure hash"),
+        ({"slab_sha256": "0" * 64}, "slab hash"),
+        ({"planned_site_class": "other"}, "site class"),
+        ({"planned_site_id": "surf__other__Si__0001"}, "canonical"),
+    ],
+)
+def test_adsmind_owner_binding(request_files, tmp_path, override, message):
+    from sbq123.common.research_agent.configuration_geometry import structure
+
+    raw = (tmp_path / "slab.vasp").read_bytes()
+    row = dict(request_files["candidates"][0], support=[1], adsorbate=[2], site_class="edge", adsmind_metadata="meta", reference="clean")
+    clean = b"bound reference"
+    meta = dict(
+        slab_atom_count=1,
+        adsorbate_indices_structure_0based=[1],
+        atom_symbols=["Si"],
+        motif_id="edge",
+        planned_site_class="edge",
+        surface_name="surf",
+        planned_site_id="surf__edge__Si__0001",
+        initial_structure_sha256=sha256(raw).hexdigest(),
+        slab_sha256=sha256(clean).hexdigest(),
+    )
+    meta.update(override)
+    sources = {"meta": json.dumps(meta).encode(), "slab": raw, "clean": clean}
+    atoms = structure(raw, "vasp", row["pbc"])
+    if message:
+        with pytest.raises(Blocked, match=message):
+            review.bind_site(row, sources, atoms, raw)
+    else:
+        assert review.bind_site(row, sources, atoms, raw) == (row, None)
+
+
+def test_periodic_view_instances_and_contacts():
+    from itertools import product
+    from sbq123.common.research_agent.configuration_geometry import neighbors
+    from sbq123.common.research_agent.structure_views import contact_instances, view_instances
+
+    atoms = Atoms(
+        "Si2",
+        scaled_positions=[[0.1, 0.15, 0.5], [0.92, 0.95, 0.56]],
+        cell=[[2.3, 0, 0], [1.7, 2.1, 0], [0, 0, 5]],
+        pbc=[True, True, False],
+    )
+    origin = atoms.positions[1] + atoms.cell[0]
+    radius = 3.9
+    points = view_instances(atoms, origin, radius, set(), True)
+    expected = {
+        (i, (a, b, 0)): pos + np.array([a, b, 0]) @ atoms.cell - origin
+        for i, pos in enumerate(atoms.positions, 1)
+        for a, b in product(range(-5, 6), repeat=2)
+        if np.linalg.norm(pos + np.array([a, b, 0]) @ atoms.cell - origin) <= radius
+    }
+    assert points.keys() == expected.keys() and len(expected) > len(atoms)
+    for key in points:
+        np.testing.assert_allclose(points[key], expected[key])
+    edges, _ = neighbors(atoms, 0.5)
+    bonds = set(contact_instances(points, edges))
+    # Independent all-instance distance check, including neighbors of the same source atom.
+    from ase.data import covalent_radii
+    from itertools import combinations
+
+    within = {
+        frozenset((a, b)) for a, b in combinations(expected, 2) if np.linalg.norm(expected[a] - expected[b]) < 2 * 1.15 * covalent_radii[14]
+    }
+    assert {frozenset(pair) for pair in bonds} == within
+    global_points = view_instances(atoms, origin, radius, set(), False)
+    assert len(global_points) == 2
+    assert all(a[1] == b[1] == (0, 0, 0) for a, b in contact_instances(global_points, edges))
+
+
+def test_report_is_invariant_to_ase_neighbor_order(request_files, tmp_path, monkeypatch):
+    from sbq123.common.research_agent import configuration_geometry as geo
+    from sbq123.common.research_agent.construction_geometry import activate_construction_runtime
+
+    activate_construction_runtime()
+    row = dict(request_files["candidates"][0], minimum_separation_A=1.7)
+    atoms = Atoms("Si3", positions=[[0, 0, 1], [0.6, 0.5, 1], [1.1, 0.3, 1]], cell=[2, 4, 8], pbc=[True, True, False])
+    path = tmp_path / "three.vasp"
+    write(path, atoms, format="vasp")
+    sources = {"slab": path.read_bytes()}
+    _, first = review.assess_row(row, sources)
+    original = geo.neighbor_list
+
+    def reversed_list(*args, **kwargs):
+        return tuple(a[::-1] for a in original(*args, **kwargs))
+
+    monkeypatch.setattr(geo, "neighbor_list", reversed_list)
+    _, second = review.assess_row(row, sources)
+    for field in ("coordination", "overlaps"):
+        items = first["geometry"][field]
+        assert len(items) > 1 and items == sorted(items, key=lambda p: (p["atoms"], p["image"]))
+    assert json.dumps(first) == json.dumps(second)

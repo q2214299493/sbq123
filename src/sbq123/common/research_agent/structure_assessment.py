@@ -22,6 +22,7 @@ def evidence_rows(row, sources):
             raise ValueError("Evidence needs a registered source")
         if key is not None and key not in sources:
             raise ValueError("Unknown evidence reference")
+        binding = {}
         if kind in ("direct_literature", "existing_calculation"):
             scope = row["context"]
             for name in ("phase", "setting", "facet", "conditions", "motif"):
@@ -38,24 +39,60 @@ def evidence_rows(row, sources):
             expected = "literature_claim" if kind == "direct_literature" else "calculated_result"
             if record["claim"]["type"] != expected:
                 raise Blocked("Evidence type differs from reviewed source")
-            note = record["claim"]["statement"]
-        out.append(dict(kind=kind, note=note, source=key, sha256=sha256_bytes(sources[key]) if key else None))
+            claim = record["claim"]
+            note = claim["statement"]
+            relationship = claim["evidence_relationship"]
+            normalized = relationship.strip().casefold()
+            polarity = "unclassified"
+            if normalized == "supports":
+                polarity = "supporting"
+            elif normalized in {"contradicts", "refutes", "disputes", "opposes"}:
+                polarity = "contradicting"
+            binding = dict(claim_id=claim["id"], evidence_relationship=relationship, polarity=polarity)
+        out.append(dict(kind=kind, note=note, source=key, sha256=sha256_bytes(sources[key]) if key else None, **binding))
     return out
 
 
-def bind_site(row, sources, atoms, raw):
+def check_site_class(row, meta):
+    site_class = meta.get("planned_site_class")
+    for name in ("site_class", "planned_site_class"):
+        if name in row and site_class != row[name]:
+            raise Blocked("AdsMind planned site class differs from requested site")
+    if "planned_site_id" in row and row["planned_site_id"] != meta.get("planned_site_id"):
+        raise Blocked("AdsMind planned site ID differs from requested site")
+    if site_class and "planned_site_id" in meta and "surface_name" in meta:
+        if not meta["planned_site_id"].startswith(f"{meta['surface_name']}__{site_class}__"):
+            raise Blocked("AdsMind planned site class differs from its canonical site ID")
+
+
+def check_adsmind(row, sources, atoms, raw):
     from .configuration_geometry import indices
 
-    if "adsmind_metadata" in row:
-        meta = decode(sources[row["adsmind_metadata"]])
-        ids = [i + 1 for i in meta["adsorbate_indices_structure_0based"]]
-        indices(ids, len(atoms))
-        if "reference_map" in row:
-            mapping = meta["slab_original_to_structure_0based"]
-            if row["reference_map"] != [mapping[str(i)] + 1 for i in range(len(mapping))]:
-                raise Blocked("Reference permutation differs from AdsMind metadata")
-        if ids != row["adsorbate"] or meta["atom_symbols"] != [atoms[i - 1].symbol for i in ids]:
-            raise Blocked("AdsMind mapping differs from assigned coordinates")
+    meta = decode(sources[row["adsmind_metadata"]])
+    ids = [i + 1 for i in meta["adsorbate_indices_structure_0based"]]
+    indices(ids, len(atoms))
+    if type(meta.get("slab_atom_count")) is not int or meta["slab_atom_count"] != len(atoms) - len(ids):
+        raise Blocked("AdsMind slab atom count differs from assigned substrate")
+    if "motif_id" in meta and meta["motif_id"] != row["motif"]:
+        raise Blocked("AdsMind motif ID differs from requested motif")
+    check_site_class(row, meta)
+    for field in ("structure_sha256", "initial_structure_sha256", "poscar_sha256", "initial_poscar_sha256"):
+        if field in meta and meta[field] != sha256_bytes(raw):
+            raise Blocked("AdsMind structure hash differs from assigned coordinates")
+    for field in ("slab_sha256", "clean_slab_sha256", "surface_structure_sha256", "surface_sha256"):
+        if field in meta and (row.get("reference") not in sources or meta[field] != sha256_bytes(sources[row["reference"]])):
+            raise Blocked("AdsMind slab hash requires a matching assigned reference")
+    if "reference_map" in row:
+        mapping = meta["slab_original_to_structure_0based"]
+        if row["reference_map"] != [mapping[str(i)] + 1 for i in range(len(mapping))]:
+            raise Blocked("Reference permutation differs from AdsMind metadata")
+    if ids != row["adsorbate"] or meta["atom_symbols"] != [atoms[i - 1].symbol for i in ids]:
+        raise Blocked("AdsMind mapping differs from assigned coordinates")
+
+
+def bind_site(row, sources, atoms, raw):
+    status = None
+
     if "site_manifest" in row:
         doc = decode(sources[row["site_manifest"]])
         if doc.get("clean_slab_sha256") != sha256_bytes(raw):
@@ -63,8 +100,29 @@ def bind_site(row, sources, atoms, raw):
         hits = [s for s in doc["explicit_sites"] if s["site_id"] == row["site_id"]]
         if len(hits) != 1 or hits[0]["support_indices_1based"] != row["support"]:
             raise Blocked("Site definition differs from assigned supports")
-        row = dict(row, fractional_xy=hits[0]["fractional_xy"])
-    return row
+        site = hits[0]
+        for field in ("site_class", "planned_site_class"):
+            if field in row and row[field] != site["site_class"]:
+                raise Blocked("Requested class differs from site manifest")
+        row = dict(row, fractional_xy=site["fractional_xy"], site_class=site["site_class"])
+        status = dict(
+            site_id=site["site_id"],
+            site_class=site["site_class"],
+            explicitly_validated=site.get("explicitly_validated") is True,
+            manifest_sha256=sha256_bytes(sources[row["site_manifest"]]),
+        )
+    if "adsmind_metadata" in row:
+        check_adsmind(row, sources, atoms, raw)
+    return row, status
+
+
+def reviewed_support(evidence, kind, fallback):
+    polarities = {item["polarity"] for item in evidence if item["kind"] == kind}
+    if "contradicting" in polarities:
+        return "contested" if "supporting" in polarities else "contradicting reviewed evidence"
+    if "supporting" in polarities:
+        return "direct reviewed" if kind == "direct_literature" else "reviewed matching claim"
+    return "unclassified reviewed relationship" if polarities else fallback
 
 
 def assess_row(row, sources):
@@ -78,11 +136,16 @@ def assess_row(row, sources):
     reference = None
     if "reference" in row:
         reference = structure(sources[row["reference"]], row.get("reference_format", fmt), pbc)
-    row = bind_site(row, sources, atoms, raw)
+    row, site = bind_site(row, sources, atoms, raw)
     geo = measure(atoms, row, reference)
     evidence = evidence_rows(row, sources)
     kinds = {e["kind"] for e in evidence}
     reasons = []
+    if site and not site["explicitly_validated"]:
+        reasons.append("Site manifest entry requires owner review.")
+    for item in evidence:
+        if item.get("polarity") in {"contradicting", "unclassified"}:
+            reasons.append(f"Reviewed claim {item['claim_id']} ({item['source']}): {item['evidence_relationship']}.")
     obstacles = (geo["axial_clearance"] or {}).get("above_support_atoms", [])
     mapping = geo["reference_mapping"]
     if geo["overlaps"]:
@@ -107,10 +170,10 @@ def assess_row(row, sources):
         geometric_accessibility=("projected obstruction" if obstacles else "axial probe clear")
         if geo["axial_clearance"]
         else "not evaluated",
-        literature_support="direct reviewed"
-        if "direct_literature" in kinds
-        else ("related only" if "related_literature" in kinds else "unavailable"),
-        existing_calculation_support="reviewed matching claim" if "existing_calculation" in kinds else "unavailable",
+        literature_support=reviewed_support(
+            evidence, "direct_literature", "related only" if "related_literature" in kinds else "unavailable"
+        ),
+        existing_calculation_support=reviewed_support(evidence, "existing_calculation", "unavailable"),
         scientific_uncertainty=row["questions"],
         computational_readiness="blocked by geometry" if geo["overlaps"] else "requires independent execution and scientific review",
     )
@@ -126,6 +189,7 @@ def assess_row(row, sources):
             dict(index=i + 1, element=a.symbol, role=roles[i], support=i + 1 in row["support"], position_A=a.position.tolist())
             for i, a in enumerate(atoms)
         ],
+        site_manifest_entry=site,
         geometry=geo,
         evidence=evidence,
         dimensions=dims,

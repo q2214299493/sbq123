@@ -77,6 +77,8 @@ def neighbors(atoms, overlap):
             clashes.append(pair)
         if d < 1.15 * (radii[a] + radii[b]):
             edges.append(pair)
+    for pairs in (edges, clashes):
+        pairs.sort(key=lambda pair: (pair["atoms"], pair["image"]))
     return edges, clashes
 
 
