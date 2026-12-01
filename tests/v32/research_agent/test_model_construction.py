@@ -40,6 +40,48 @@ def catalog(raw):
                             placement=None))
 
 
+def test_construction_delegation_retains_reviewed_and_unreviewed_hypotheses(tmp_path, crystal):
+    from adaptive_examples import FIXTURES, script
+    from sbq123.common.research_agent import atomistic, session, session_commands
+
+    db = tmp_path / "session.db"
+    session.create(db, FIXTURES / "contradictory.json", "surface study")
+
+    def apply(op, args):
+        session_commands.apply(db, atomistic.command(op, args, "Synthetic delegation test"))
+
+    for message in script("contradictory"):
+        apply("message", message)
+    before_review = session.inspect(db)
+    apply("reject-hypothesis", dict(task="path", hypothesis="compatible", reviewer="operator",
+                                   reason="Retire this explanation", evidence=["crosscheck"]))
+    apply("add-task", dict(id="models", objective="Compare models", method="atomistic_strategy", scope="surface study",
+                           conditions={}, evidence=[], depends_on=[], requirements=[]))
+    apply("transition", dict(task="models", to="ready", calculation_id=None))
+    reviewed = session.inspect(db)
+    raw = poscar(crystal)
+    assignment = catalog(raw)
+    assignment.update(session_id=reviewed["session_id"], fingerprint=reviewed["tasks"]["models"]["fingerprint"])
+    (tmp_path / "bulk.vasp").write_bytes(raw)
+    digest = atomistic.save(tmp_path / "assignment.json", assignment)
+    atomistic.save(tmp_path / "script.json", [dict(action="read", ids=["bulk"])])
+    out = tmp_path / "run"
+    atomistic.run(SimpleNamespace(command="construct-atomistic", db=db, task="models", out=out,
+                                  assignment=tmp_path / "assignment.json", sha256=digest, script=tmp_path / "script.json",
+                                  model_config=None, max_turns=1, max_actions=1, timeout_seconds=30))
+
+    turn, = json.loads((out / "turns.json").read_bytes())
+    delivered = turn["input"]["assignment"]["hypotheses"]
+    expected = {key: row["decision"]["hypotheses"] for key, row in reviewed["tasks"].items() if "decision" in row}
+    assert delivered == expected
+    hypothesis = delivered["path"]["compatible"]
+    assert (hypothesis["status"], hypothesis["evidence_status"]) == ("rejected", "contested")
+    assert hypothesis["supporting"] == ["review"] and hypothesis["contradicting"] == ["crosscheck"]
+    assert delivered["conditions"] == before_review["tasks"]["conditions"]["decision"]["hypotheses"]
+    historical = session.inspect(db, version=before_review["plan_version"])
+    assert historical["tasks"]["path"]["decision"] == before_review["tasks"]["path"]["decision"]
+
+
 @pytest.mark.parametrize("hkl,cut", [([0,0,0],0),([0,2,0],0),([1,True,0],0),([0,1],0),([1,0,0],1.5)])
 def test_invalid_plane_or_termination(hkl, cut):
     with pytest.raises(ValueError):

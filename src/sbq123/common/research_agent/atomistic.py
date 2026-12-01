@@ -199,7 +199,8 @@ def run(args):
         activate_construction_runtime()
     path, key, out = args.db, identifier(args.task), args.out.resolve()
     state = session_store.inspect(path)
-    row = session.rows(state).get(key)
+    task_rows = session.rows(state)
+    row = task_rows.get(key)
     if row is None or row["status"] != "ready" or state["status"] != "active":
         raise Blocked("Delegate an active session task in ready state")
     if row["identity"]["method"] != "atomistic_strategy":
@@ -234,8 +235,8 @@ def run(args):
             if building:
                 task_view.update(open_questions=state["open_questions"], limitations=state["limitations"],
                                  requirement_assessments=state["assessed"],
-                                 hypotheses={k: v["hypotheses"] for k, v in state["decisions"].items()
-                                             if v.get("hypotheses")})
+                                 hypotheses={k: task["decision"]["hypotheses"] for k, task in task_rows.items()
+                                             if task.get("decision", {}).get("hypotheses")})
             result = loop(answer, snapshot if building else doc, task_view, snapshot_path, out, deadline, args.max_turns,
                                    args.max_actions, journal)
         for ref in doc["sources"].values():
