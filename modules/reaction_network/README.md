@@ -54,14 +54,25 @@ Directions that already have their prerequisites start from the declared
 inventory. Preparatory paths stop when the focus direction becomes available.
 
 A branch directly completes an explicitly marked first event. Later marked
-events count for the branch only when their net consumption requires stock
-created by the branch. The review uses available background stock first.
-Stocks that restore the first event's original deficit do not carry the
-branch dependency into a later excursion. A marked event that uses only
-background stock ends that path and appears under
-`unattributed_completion_events`. The report preserves separate reachability
-of an exact return to the request's initial inventory and to the inventory
-where the focus direction started.
+events are attributable when net consumption must use branch-derived stock.
+For each resource, total stock follows stoichiometry and the origin counts
+retain only guaranteed branch-derived units. The difference is the maximum
+stock that might be available without branch provenance. When mixed stock is
+consumed, any guaranteed tags that might have been used are removed.
+Ambiguous production does not carry a guaranteed tag.
+
+The first event's net consumption initializes a separate debt per resource.
+Background replenishment does not pay that debt. Confirmed branch-dependent
+production pays outstanding debt first and tags only any excess. Repayment
+stock has no branch tag. Later consumption that could have used held
+repayment stock reopens that portion of the debt. The search tracks both
+origin counts and debt even when different paths reach identical total
+inventories.
+
+A marked event with unproven branch dependence ends that path and appears
+under `unattributed_completion_events`. The report preserves separate
+reachability of an exact return to the request's initial inventory and to
+the inventory where the focus direction started.
 
 Directions are processed by reaction ID and direction. The state budget bounds
 admitted inventories and causality states. Admitted states are processed even

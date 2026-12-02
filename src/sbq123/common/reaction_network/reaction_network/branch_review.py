@@ -153,6 +153,22 @@ def inventory_view(state, check_sites):
     return view
 
 
+def advance_provenance(step, tagged, debt, initial_debt, branch_required):
+    """Carry guaranteed origin counts and outstanding consumption bounds."""
+    # Any compatible allocation may have consumed the tagged stock. Keep only
+    # the tags that survive even when the largest possible tagged share is used.
+    surviving = tagged - step.consumed
+    # Repayments still held are background stock. A later consumption can
+    # draw on them, so reopen the obligations that may have been consumed.
+    held_repayments = initial_debt - debt
+    debt = debt + (held_repayments & step.consumed)
+    if not branch_required:
+        # Background or ambiguous production cannot prove a branch repayment.
+        return surviving, debt
+    repaid = debt & step.produced
+    return surviving + (step.produced - repaid), debt - repaid
+
+
 def branch(initial, first, starts, preparation, steps, outcomes, check_sites):
     search = Search()
     initial = packed(initial)
@@ -165,12 +181,12 @@ def branch(initial, first, starts, preparation, steps, outcomes, check_sites):
             hits.add(first)
         else:
             stock = Counter(dict(anchor)) - step_first.consumed + step_first.produced
-            search.enqueue((anchor, packed(stock), packed(step_first.produced)))
+            search.enqueue((anchor, packed(stock), packed(step_first.produced), packed(step_first.consumed)))
 
     while search.queue:
-        anchor, state, provenance = search.queue.popleft()
+        anchor, state, provenance, outstanding = search.queue.popleft()
         stock, caused_by_branch = Counter(dict(state)), Counter(dict(provenance))
-        before_branch = Counter(dict(anchor))
+        debt = Counter(dict(outstanding))
         has_transition = False
         for key, step in steps.items():
             if not step.required <= stock:
@@ -178,9 +194,9 @@ def branch(initial, first, starts, preparation, steps, outcomes, check_sites):
             has_transition = True
             if search.unresolved(key, step):
                 continue
-            consumed_from_branch = step.consumed - (stock - caused_by_branch)
+            branch_required = bool(step.consumed - (stock - caused_by_branch))
             if key in outcomes:
-                if consumed_from_branch:
+                if branch_required:
                     hits.add(key)
                 else:
                     unattributed.add(key)
@@ -190,14 +206,8 @@ def branch(initial, first, starts, preparation, steps, outcomes, check_sites):
                 returns_initial |= following == initial
                 returns_start |= following == anchor
                 continue
-            following_tags = caused_by_branch - consumed_from_branch
-            if consumed_from_branch:
-                # Recreating a resource the first event removed pays back the
-                # deficit. It does not turn later use of that stock into a
-                # continuation of the first event after a local cycle.
-                restored = (before_branch - stock) & step_first.consumed & step.produced
-                following_tags += step.produced - restored
-            search.enqueue((anchor, following, packed(following_tags)))
+            following_tags, following_debt = advance_provenance(step, caused_by_branch, debt, step_first.consumed, branch_required)
+            search.enqueue((anchor, following, packed(following_tags), packed(following_debt)))
         if not has_transition:
             terminals.add(state)
 
@@ -213,7 +223,7 @@ def branch(initial, first, starts, preparation, steps, outcomes, check_sites):
         "search_complete": complete,
         "prerequisite_search_complete": preparation.complete,
         "search_limit_reached": search.limited or preparation.limited,
-        "visited_noncompletion_inventories": len({state for _, state, _ in search.seen}),
+        "visited_noncompletion_inventories": len({state for _, state, _, _ in search.seen}),
         "terminal_inventories_without_completion": [inventory_view(state, check_sites) for state in sorted(terminals)],
         "no_modeled_completion_before_return": False if hits else negative,
     }
@@ -267,8 +277,9 @@ def branch_review(network, request):
         "format": "reaction-branch-review/1", "network_version": version, "focus": focus,
         "request_sha256": sha256_json(request),
         "scope": (
-            "Finite stoichiometric inventories. Completions use inputs that require branch-derived stock after "
-            "using background stock first. Reachability within the supplied graph, without rates, spatial placement, "
+            "Finite stoichiometric inventories. Completions require guaranteed branch-derived net consumption. "
+            "Ambiguous consumption and explicit branch debt limit attribution. Reachability within the supplied "
+            "graph, without rates, spatial placement, "
             "atom lineage or proof that all mechanisms are known."
         ),
         "vacancy_counts_checked": check_sites,

@@ -1,0 +1,241 @@
+{
+  "format": "network-definition/1",
+  "projects": [
+    {
+      "project_id": "magnetite-water-coverage-review"
+    }
+  ],
+  "materials": [
+    {
+      "material_id": "magnetite",
+      "project_id": "magnetite-water-coverage-review"
+    }
+  ],
+  "phases": [
+    {
+      "phase_id": "Fe3O4",
+      "material_id": "magnetite"
+    }
+  ],
+  "surfaces": [
+    {
+      "surface_id": "SCV-001",
+      "phase_id": "Fe3O4",
+      "miller_indices": [
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "sites": [
+    {
+      "site_id": "Fe-oct-slot",
+      "surface_id": "SCV-001",
+      "site_type": "top_Fe_oct"
+    },
+    {
+      "site_id": "O-proton-acceptor-slot",
+      "surface_id": "SCV-001",
+      "site_type": "lattice_oxygen"
+    },
+    {
+      "site_id": "spectator-slot",
+      "surface_id": "SCV-001",
+      "site_type": "spectator"
+    }
+  ],
+  "species": [
+    {
+      "species_id": "gas-water",
+      "phase": "gas",
+      "material_ids": [],
+      "composition": {
+        "H": 2,
+        "O": 1
+      },
+      "configuration_id": null,
+      "charge": 0,
+      "site_occupancy": {},
+      "surface_ids": [],
+      "interface_id": null
+    },
+    {
+      "species_id": "atop-water",
+      "phase": "surface",
+      "material_ids": [
+        "magnetite"
+      ],
+      "composition": {
+        "H": 2,
+        "O": 1
+      },
+      "configuration_id": "atop-water",
+      "charge": 0,
+      "site_occupancy": {
+        "Fe-oct-slot": 1
+      },
+      "surface_ids": [
+        "SCV-001"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "molecular-dimer",
+      "phase": "surface",
+      "material_ids": [
+        "magnetite"
+      ],
+      "composition": {
+        "H": 4,
+        "O": 2
+      },
+      "configuration_id": "molecular-dimer",
+      "charge": 0,
+      "site_occupancy": {
+        "Fe-oct-slot": 2
+      },
+      "surface_ids": [
+        "SCV-001"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "partial-dimer",
+      "phase": "surface",
+      "material_ids": [
+        "magnetite"
+      ],
+      "composition": {
+        "H": 4,
+        "O": 2
+      },
+      "configuration_id": "partial-dimer",
+      "charge": 0,
+      "site_occupancy": {
+        "Fe-oct-slot": 2,
+        "O-proton-acceptor-slot": 1
+      },
+      "surface_ids": [
+        "SCV-001"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "spec-x",
+      "phase": "surface",
+      "material_ids": [
+        "magnetite"
+      ],
+      "composition": {
+        "He": 1
+      },
+      "configuration_id": "spec-x",
+      "charge": 0,
+      "site_occupancy": {
+        "spectator-slot": 1
+      },
+      "surface_ids": [
+        "SCV-001"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "spec-y",
+      "phase": "surface",
+      "material_ids": [
+        "magnetite"
+      ],
+      "composition": {
+        "He": 1
+      },
+      "configuration_id": "spec-y",
+      "charge": 0,
+      "site_occupancy": {
+        "spectator-slot": 1
+      },
+      "surface_ids": [
+        "SCV-001"
+      ],
+      "interface_id": null
+    }
+  ],
+  "reactions": [
+    {
+      "reaction_id": "adsorb",
+      "reaction_type": "adsorption",
+      "reactants": {
+        "gas-water": 1
+      },
+      "products": {
+        "atop-water": 1
+      },
+      "reversible": true,
+      "surface_ids": [
+        "SCV-001"
+      ],
+      "interface_id": null,
+      "sites_consumed": {
+        "Fe-oct-slot": 1
+      },
+      "sites_released": {}
+    },
+    {
+      "reaction_id": "associate",
+      "reaction_type": "other",
+      "reactants": {
+        "atop-water": 1,
+        "gas-water": 1
+      },
+      "products": {
+        "molecular-dimer": 1
+      },
+      "reversible": true,
+      "surface_ids": [
+        "SCV-001"
+      ],
+      "interface_id": null,
+      "sites_consumed": {
+        "Fe-oct-slot": 1
+      },
+      "sites_released": {}
+    },
+    {
+      "reaction_id": "proton-transfer",
+      "reaction_type": "other",
+      "reactants": {
+        "molecular-dimer": 1
+      },
+      "products": {
+        "partial-dimer": 1
+      },
+      "reversible": true,
+      "surface_ids": [
+        "SCV-001"
+      ],
+      "interface_id": null,
+      "sites_consumed": {
+        "O-proton-acceptor-slot": 1
+      },
+      "sites_released": {}
+    },
+    {
+      "reaction_id": "spec-hop",
+      "reaction_type": "other",
+      "reactants": {
+        "spec-x": 1
+      },
+      "products": {
+        "spec-y": 1
+      },
+      "reversible": true,
+      "surface_ids": [
+        "SCV-001"
+      ],
+      "interface_id": null,
+      "sites_consumed": {},
+      "sites_released": {}
+    }
+  ],
+  "model_scope": "SCV Fe3O4(001) terrace, low coverage. Proposed connectivity between published structural states. Two Fe slots and one accessible O* slot are explicit trace bookkeeping, no event graph or rates."
+}
