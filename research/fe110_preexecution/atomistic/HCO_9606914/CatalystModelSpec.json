@@ -1,0 +1,104 @@
+{
+  "version": "CatalystModelSpec/1",
+  "model": {
+    "catalyst_identity": {
+      "status": "documented",
+      "value": "bcc alpha-Fe, five-layer 3x3 modeled slab; ferromagnetic initialization",
+      "basis": [
+        "../../fe110_transient/atomistic/preparation.json",
+        "formyl_validation.json"
+      ]
+    },
+    "active_phase": {
+      "status": "unknown",
+      "value": null,
+      "basis": []
+    },
+    "active_site_description": {
+      "status": "documented",
+      "value": "In this optimized geometry C is closest to surface Fe 42, O to surface Fe 40 (one-based).",
+      "basis": [
+        "formyl_validation.json"
+      ]
+    },
+    "active_site_hypothesis": {
+      "status": "unknown",
+      "value": null,
+      "basis": []
+    },
+    "crystal_structure_reference": {
+      "status": "documented",
+      "value": "HCO_9606914/relaxed_reference.vasp",
+      "basis": [
+        "formyl_validation.json"
+      ]
+    },
+    "structure_provenance": {
+      "status": "documented",
+      "value": "Archived final CONTCAR from the C-end/top formyl pilot 9606914 (48 atoms); final frame 119 cross-checked against the retained original OUTCAR extraction.",
+      "basis": [
+        "formyl_validation.json",
+        "HCO_9606914/relaxed_reference.vasp"
+      ]
+    },
+    "surface_orientation": {
+      "status": "documented",
+      "value": "Fe(110)",
+      "basis": [
+        "../../fe110_transient/atomistic/preparation.json",
+        "formyl_validation.json"
+      ]
+    },
+    "surface_termination": {
+      "status": "unknown",
+      "value": null,
+      "basis": []
+    },
+    "defects": {
+      "status": "unknown",
+      "value": null,
+      "basis": []
+    },
+    "adsorbates": {
+      "status": "documented",
+      "value": "One adsorbed HCO with a C-H bond. H is atom 48, C atom 46, O atom 47 in one-based POSCAR order.",
+      "basis": [
+        "formyl_validation.json"
+      ]
+    },
+    "coverage": {
+      "status": "documented",
+      "value": "One HCO per 3x3 cell (1/9 per surface Fe); zero spectator H.",
+      "basis": [
+        "formyl_validation.json",
+        "../../fe110_transient/atomistic/preparation.json"
+      ]
+    },
+    "calculation_purpose": {
+      "status": "documented",
+      "value": "Determine whether isolated HCO has stable local modes and assess its partial-Hessian corrections on the recovered 3x3 branch.",
+      "basis": [
+        "qualification.json"
+      ]
+    }
+  },
+  "supporting_evidence": [
+    "formyl_validation.json",
+    "../../fe110_transient/atomistic/preparation.json",
+    "HCO_9606914/relaxed_reference.vasp",
+    "qualification.json"
+  ],
+  "contradicting_evidence": [],
+  "unresolved_fields": [
+    "active_phase",
+    "active_site_hypothesis",
+    "surface_termination",
+    "defects"
+  ],
+  "candidate_models": [
+    {
+      "id": "fe110_ads_9606914",
+      "comparison": "Recovered HCO minimum candidate at zero spectator H. In contrast, the literature 4H cell retains three spectator H in its formyl state. Other historical pilot coordinates lack final-structure qualification."
+    }
+  ]
+}

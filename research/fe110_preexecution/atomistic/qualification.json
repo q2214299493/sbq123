@@ -1,0 +1,194 @@
+{
+  "status": "AWAITING_APPROVAL",
+  "scientific_workspace": "C:/Users/86177/Desktop/work (W)",
+  "literature_reference_model": {
+    "DOI": "10.1016/j.jcat.2019.03.007",
+    "temperature_K": 600,
+    "initial_inventory": "one CO + four H per p(4x4); HCO/COH states contain three spectator H plus the bound H. Direct products retain four spectator H. No gas feed.",
+    "structural_identity": "Unverified coordinates. Approximate 4x4 models require distinct identity."
+  },
+  "recovered_formyl": "HCO_9606914/relaxed_reference.vasp; provenance and geometry metrics in formyl_validation.json. Raw CONTCAR archival copy verified against historical extractor and stage 119 of the OUTCAR receipt. Scientific claim limited to this local optimization and C-bound H connectivity; minimum/finite-T qualification pending.",
+  "model_spec_reference": {
+    "source": "D:/SBQ123_Agent_v04_atomistic_review/delivery/final-live/run/result.json#/spec",
+    "version": "CatalystModelSpec/1",
+    "sha256": "5c4f0c643e80d024395255d6e9b6ecbb9208861a16cecba053eccec006fca8b8",
+    "binding": "Historical CO precursor spec for five-layer 3×3 Fe only. The distinct [4×4, CO+4H] benchmark lacks confirmed exact coordinates, spectator indices and matched site occupancy."
+  },
+  "next_calculations": [
+    {
+      "priority": 1,
+      "task": "Recover HCO exit prefactors, activation entropies and multiplicities from source/adjudicate denominators. Read-only structural mapping at 4H.",
+      "scientific_value": "Determine whether existing rates already distinguish the two HCO exits.",
+      "resources": "0 DFT jobs."
+    },
+    {
+      "priority": 2,
+      "task": "Only if the above retrieval leaves switching/ranking unresolved: matched formation/reversion and cleavage TS in HCO+3H environment, each with VFA and a common minimum.",
+      "scientific_value": "Compare local TS vibrational prefactors on the same 4H electronic profile. Distinguish H→C migration and C–O cleavage, preserving H on C in the latter.",
+      "resources": "Start with one pair; require geometry/convergence-backed sizing for 4×4. 3×3 historical Dimer ~655 rank-hours. Five mobile images × n ionic steps ~5n image force calls per path. A C/O/H core with NFREE=2 is 18 displacements per state; explicit spectators/Fe add six per atom. No committed spending or runtime."
+    },
+    {
+      "priority": 3,
+      "task": "Matched direct + 4H and COH formation/cleavage controls if ranking remains sensitive.",
+      "scientific_value": "Map direct CO→C+O with four H spectators, CO+4H→COH+3H (H→O), COH+3H→C+OH+3H (retain H–O). Validate minimum-image atom maps incl. individual H, facet-aligned Fe order, lateral neighbor vacancy & valence.",
+      "resources": "Reuse any reviewed exact endpoints. If initial states are missing, use the formal evidence-gated AdsMind geometry workflow for each motif, relax only newly confirmed gaps."
+    },
+    {
+      "priority": 4,
+      "task": "Three 3×3 controls staged IS/FS of direct branch and the recovered HCO9606914 C-end starting family.",
+      "scientific_value": "Probe thermal corrections for no-H direct and stability/soft modes of isolated formyl. The lone HCO spectrum cannot settle 4H branching.",
+      "resources": "Direct reference 32 x 20,801.867 s = 184.91 rank-hours per two-active-atom Hessian. Two direct drafts ~370 rank-hours combined. Linear-displacement planning estimate HCO ~270–280 rank-hours (18 vs 12 displacements, plus reference); coverage, wall time, budget and availability remain open."
+    }
+  ],
+  "path_checks": [
+    "Use source-specific waypoint and chemistry-guided IDPP for each mapped pair. Inspect dist.pl, nebmovie.pl 0, contact distances, fixed Fe, spectator motion and intended changing bonds before running. Do not recycle bare-surface coordinates or directly interpolate free C/O/H through the metal.",
+    "Use ordinary NEB 0.05 eV/angstrom then CI/Dimer 0.02 eV/angstrom only on the reviewed local protocol. Preserve input order/MAGMOM. After convergence, VFA confirms one target imaginary mode and reviewer-approved mode direction. Downhill displacements test ambiguous connectivity; apply the project source-method requirements. Direct no-H accepted TS 9656664 and VFA 9694935 can be retained.",
+    "At 600 K use matched stable/TS spectra, consistent low-mode treatment and declared uncertainty. Exclude the validated reaction-coordinate imaginary mode from the TS partition function. Closed-inventory step stoichiometry and rate degeneracy must match the kinetic model."
+  ],
+  "blockers": [
+    {
+      "name": "Yin 1CO+4H explicit coordinates, site identities and spectator permutation",
+      "category": "A",
+      "reason": "Published Fig S4 contains energy points. The archived SI has no embedded coordinate file. No verified primary state with 4 H and CO was recovered in the scoped workstation inventory.",
+      "scientific_importance": "Initial, HCO/COH and product minima must share the four-layer p(4x4) lattice, same H inventory, compatible frozen layers, sites, spin branch and an endpoint-specific atom map.",
+      "source": "../../fe110_transient/director/yin_profile.json; D:/SBQ123_fe110_literature_run/primary/yin-si.docx, Fig S4; W data/project_registry.sqlite3; tests via prepare.py:recover",
+      "required_action": "Seek author coordinates or original matching local files. Otherwise use the reviewed model-construction/adsorption workflow to prepare NEW explicitly labeled reconstructions, including alternative H placements. Review symmetry, slab magnetism and branch convergence before geometry-specific decks.",
+      "exploratory_execution": "Does not block isolated-patch PES sensitivity. Blocks geometry-specific 4H DFT/NEB.",
+      "formal_execution": "Blocks qualification and production submission for this coverage.",
+      "controlled_alternative": "3x3 no-spectator-H local controls only.",
+      "assumptions": "Non-interacting benchmark motifs in kinetics; no assumed atomistic transfer.",
+      "result_quality_lost": "No quantitative physical 4H endpoint/entropy/TS.",
+      "owner_approval": "Scientific review for new model; explicit authorization for later compute."
+    },
+    {
+      "name": "Historic 9606915/16/17 CONTCAR and OUTCAR bytes",
+      "category": "B",
+      "reason": "Retained header-only snapshots confirm Fe45 C O H and existence on past inspection; live read-only SSH reset. The similarly named local directory covers 9606918–23 only.",
+      "scientific_importance": "Different final connectivity or migration would invalidate HCO or COH identities. 9606916 stopped without ionic convergence; 9606917 is O-end initiated formyl.",
+      "source": "W configs/fe110_adsorbates_oxygenated_main_pilot.yaml; W docs/02_CURRENT_STATE.md §Oxygenated Main-Species; W calculations/fe110_reico_pilot300_20261022/c2_c4_joint_candidates_20261114_v1/server_extended_geometry_index.json (SHA-256 82ced4c950538ef4bfdf7ba7f8f9df724631ad06aaa898f80ba8c7428b58c6e2)",
+      "required_action": "After network recovery fetch the original input/final files and current checksums. Inspect C–H/O–H/C–O, force, spin, site and fixed Fe for each. Keep 9606916 unresolved unless fresh compatible work qualifies.",
+      "exploratory_execution": "Recovered 9606914 permits exploratory formyl geometry/VFA setup.",
+      "formal_execution": "Unrelated historical alternatives cannot be asserted as reviewed endpoints.",
+      "controlled_alternative": "Reference 9606914 geometry only.",
+      "assumptions": "Same species label does not guarantee the same adsorption motif.",
+      "result_quality_lost": "Permutation/coverage dependence outside recovered isomer unknown.",
+      "owner_approval": "Read-only retrieval allowed; new compute requires approval."
+    },
+    {
+      "name": "HCO return/cleavage saddle-pair geometry and partition functions",
+      "category": "A/B",
+      "reason": "No atom-mapped 4H transition-state pair, matched vibrational spectra, accepted 600 K activation entropies or event multiplicities in these local records.",
+      "scientific_importance": "For competing exits from one HCO+3H basin the common HCO partition function cancels in the rate ratio. Differences in saddle partition functions and accessible channels control the prefactor ratio.",
+      "source": "Yin SI Fig S4; W data/project_registry.sqlite3, ts_barriers; W modules/thermochemistry/README.md and docs/10_TS_VALIDATION_PROTOCOL.md",
+      "required_action": "Request original saddle geometries, prefactors, vibrational tables and multiplicity definitions first. If unavailable, map CO+4H↔HCO+3H and HCO+3H↔CH+O+3H on one reviewed cell, validate reaction-direction modes then compute matched local Hessians with identical environment/constraints.",
+      "exploratory_execution": "Conditional sensitivity in relative prefactor/entropy/degeneracy is valid.",
+      "formal_execution": "Blocks condition-resolved rate ranking.",
+      "controlled_alternative": "Sweep log(prefactor ratio); only include entropy/site factors once.",
+      "assumptions": "Each change is a declared perturbation to a fixed PES.",
+      "result_quality_lost": "No experimentally validated mechanism or formal absolute rates.",
+      "owner_approval": "Approval required before any new DFT."
+    },
+    {
+      "name": "Active C/O or C/O/H mask: partial_hessian_policy_bound, scope_review_accepted, scope_review_identity",
+      "category": "B",
+      "reason": "Real input preflight reads prepared explicit masks and coordinate bindings, but the active-set selection and reviewer identity have not been formally accepted.",
+      "scientific_importance": "Stable-state partial Hessian affects free-energy corrections; among other uncertainties low-frequency coupled Fe modes must be assessed.",
+      "source": "W scripts/ts_validation/analyze_vfa.py:vfa_scope_checks; scripts/neb_agent/submission.py:_check_vfa; preflight_summary.json",
+      "required_action": "Reviewer decides same active-set definition and scope per compatible state. Update handoff provenance truthfully only after approval; bind refreshed handoff hash to signed scope review. Re-run preflight then produce execution authorization separately.",
+      "exploratory_execution": "Local input/geometry/negative gate review allowed. No computation.",
+      "formal_execution": "Blocks production execution and thermal acceptance.",
+      "controlled_alternative": "Historical C/O-only or proposed C/O/H-only diagnostic corrections if owner accepts. Expansion to coordinated Fe is conditional.",
+      "assumptions": "Transferred local partial-Hessian scope; fixed substrate in derivative step.",
+      "result_quality_lost": "Thermal surface coupling and low-mode sensitivity unverified.",
+      "owner_approval": "Explicit scope sign-off; separate spending and execution authorization."
+    },
+    {
+      "name": "Compatible branch: same cell, local magnetic basin, clean PAW identity, physical topology",
+      "category": "A/B",
+      "reason": "Yin 4x4 four layers/one fixed differs from Fe45 3x3 five layers/bottom 18 Fe fixed. 9606914 retained input is ferromagnetically initialized, selected output frame lacks site-resolved magnetic table.",
+      "scientific_importance": "An atom- and event-consistent saddle/endpoint difference and surface-state normalization are required.",
+      "source": "formyl_validation.json; ../../fe110_transient/atomistic/preparation.json; Yin S4 metadata; W configs/true_fe110_production.yaml",
+      "required_action": "For each primary state bind structure, coverage, identical branch, species/potential hashes, reference, spin initialization and verify converged magnetic basin. Review a separate 4x4 k-mesh rather than copying 5x5x1 by convention.",
+      "exploratory_execution": "Separate local branch geometry and literature PES remain usable.",
+      "formal_execution": "Blocks mixed-branch rate constants and physical 4H NEB.",
+      "controlled_alternative": "Keep independent branches; study transfer later using matched control calculations.",
+      "assumptions": "None introduced into source energies.",
+      "result_quality_lost": "No direct local-to-Yin calibration.",
+      "owner_approval": "Owner to approve any branch/protocol amendment."
+    },
+    {
+      "name": "Scheduler, duplicate status, wall time, budget and authorized POTCAR source",
+      "category": "A (execution authority)",
+      "reason": "Fresh pool check exited 1 and CPU SSH reset. No live scheduler allocation, remote PS hashes, new execution scope or spending budget for these tasks. Local preflight requests 32 ranks and passes resource syntax. No wall limit in generated launcher.",
+      "scientific_importance": "Avoid duplicate jobs, unintended expenditure and unchecked PAW identities.",
+      "source": "W scripts/gpu_resources.py; scripts/neb_agent/submission.py:_resource_preflight and _verify_submission_binding; scripts/ts_strategy_engine/execution_evidence.py:require_execution_authorization",
+      "required_action": "Recover canonical sunboquan-codex access and recheck scheduler, queues, wall/rank limits, existing jobs and target/source paths. Compare remote POTCAR to known digest; obtain a new bound owner approval and rerun gate.",
+      "exploratory_execution": "Analysis and preparation allowed.",
+      "formal_execution": "Blocks every submission.",
+      "controlled_alternative": "None for submission. Use dry input inspection.",
+      "assumptions": "None.",
+      "result_quality_lost": "No production readiness to claim.",
+      "owner_approval": "Required for each bound job and budget."
+    },
+    {
+      "name": "Host action and provenance for stable-state Hessian handoff",
+      "category": "C (interface scope), plus independent scientific review",
+      "reason": "The available TS handoff constructor requires a saddle/contract; these three states are stable-state diagnostic candidates. The generic submission vfa preflight reads masks/scope even for relaxed_state, and the packaged handoffs are unsigned drafts. An owner must confirm that the stable-state source binding is accepted end-to-end by their execution route.",
+      "scientific_importance": "Signing an unrelated saddle analysis would misidentify the calculation.",
+      "source": "W scripts/ts_validation/prepare_vfa_from_ts_image.py:prepare_vfa_handoff; scripts/neb_agent/submission.py:_check_vfa; scripts/ts_strategy_engine/execution_gate_cli.py:build_decision",
+      "required_action": "Verify dedicated stable-state support with the owning module before execution. If its evidence contract cannot represent this source, request a **local** adapter with a regression for valid relaxed-state identity and rejection of a swapped coordinate file. Preserve authorization, structure, and scope gates.",
+      "exploratory_execution": "Allows input generation and inspection.",
+      "formal_execution": "Blocks any unsupported route; existing scope gate remains operative.",
+      "controlled_alternative": "Use current registered stable spectra if the same thermal basis can be established.",
+      "assumptions": "No surrogate TS permitted.",
+      "result_quality_lost": "Cannot certify actual scheduler handoff from this dry run.",
+      "owner_approval": "Method owner plus owner execution approval."
+    }
+  ],
+  "run_commands_powershell": {
+    "replay_read_only_inputs_in_fresh_folder": [
+      "Set-Location 'C:/Users/86177/Desktop/work'",
+      "$stage = Join-Path 'D:/SBQ123_fe110_preexecution_run/atomistic' ([guid]::NewGuid().ToString())",
+      "& C:/Anaconda/python.exe -B D:/sbq32-fe110-preexecution/research/fe110_preexecution/atomistic/prepare.py . $stage",
+      "& C:/Anaconda/python.exe -B -m scripts.gpu_resources --include-cpu",
+      "ssh -o BatchMode=yes -o ConnectionAttempts=1 -o ConnectTimeout=8 sunboquan-codex 'cd ~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708 && sha256sum CHO_formyl_Cend/top/CONTCAR CHO_formyl_Cend/hollow/CONTCAR CHO_formyl_Oend/top/CONTCAR CHO_formyl_Oend/hollow/CONTCAR'"
+    ],
+    "after_owner_supplies_confirmed_stable_state_records_budget_and_signed_target": [
+      "$job = Join-Path $stage 'HCO'  # or IS/FS, separately scoped",
+      "& C:/Anaconda/python.exe -B -m scripts.neb_agent.submission preflight --workdir $job --kind vfa",
+      "$pre = Get-Content -Raw (Join-Path $job 'submission_preflight.json') | ConvertFrom-Json; if (-not $pre.passed) { throw 'Review preflight errors' }",
+      "& C:/Anaconda/python.exe -B -m scripts.ts_strategy_engine.execution_gate_cli --request (Join-Path $job 'submission_request.json') --output (Join-Path $job 'decision.json')",
+      "$dec = Get-Content -Raw (Join-Path $job 'decision.json') | ConvertFrom-Json; if ('START_VFA' -notin $dec.ALLOWED_ACTIONS) { throw 'No bound START_VFA authorization' }",
+      "$auth = Get-Content -Raw (Join-Path $job 'user_execution_authorization.json') | ConvertFrom-Json",
+      "& C:/Anaconda/python.exe -B -m scripts.neb_agent.submission submit --workdir $job --decision (Join-Path $job 'decision.json') --host $auth.target.server_alias --remote-dir $auth.target.remote_dir --potcar-source $auth.potcar.source --potcar-sha256 $auth.potcar.sha256 --action START_VFA"
+    ],
+    "required_files_before_future_command": "The owner must verify actual scope and compatible geometry, approve the thermal basis, sign vfa_scope_review.json, and supply new bound submission_request.json and user_execution_authorization.json. Neither pending scope nor a different historical authorization may be copied unchanged. No numeric resource allocation or post-approval job command was exercised. Confirm no prior equivalent running job and valid room in approved budget before using the last command."
+  },
+  "resource_observation": {
+    "resource_query_exit": 1,
+    "cpu": "sunboquan-codex: kex_exchange_identification: read: Connection reset. Scheduler, quota and software unavailable for live check.",
+    "gpu": "All three GPU checks incomplete. Only the CPU VASP backend is relevant.",
+    "allocations_in_this_work": 0,
+    "approved_rank_hours_in_this_work": 0,
+    "log": "D:/SBQ123_fe110_preexecution_run/atomistic/pool.log"
+  },
+  "historical_retrieval": {
+    "ssh_exit": 1,
+    "error": "kex_exchange_identification: read: Connection reset",
+    "local_geometry_index": "12 header entries (POSCAR, CONTCAR, XDATCAR × four pilots); four 48-atom CHO CONTCAR headers match. Same composition does not imply identical structures.",
+    "only_files_for_other_jobs": "outputs/_tmp_oxygenated_status_20260717 contains 9606918–23; these are different species.",
+    "4H_composition_matches": "Of the screened historic Fe45 assets with 1C/1O/4H, the two surface records were methanol, not a surface CO+4H reactant."
+  },
+  "recovered_model_spec": {
+    "path": "HCO_9606914/CatalystModelSpec.json",
+    "sha256": "53f113b169fb40662374471c777461a93eba41e87dbe0fe8f070c28be054cf97",
+    "scope": "Actual recovered Fe45 C/O/H local state only. Evidence paths in the standalone spec resolve relative to this atomistic package directory. JSON Schema Draft 2020-12 validation against existing catalyst-model-spec-v1.json passed. No mechanism approval."
+  },
+  "test_log": "D:/SBQ123_fe110_preexecution_run/atomistic/tests.xml",
+  "targeted_test_counts": {
+    "tests": 113,
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0
+  }
+}

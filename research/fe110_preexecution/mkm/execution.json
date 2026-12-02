@@ -1,0 +1,113 @@
+{
+  "native_catkinas": [
+    {
+      "run": "catkinas-01",
+      "native_record": {
+        "id": "2bb8102b-86af-4897-bf4c-9c7df7914b3d",
+        "scope": "Authorized exploratory independent-patch solver test",
+        "host": "local Windows, serial",
+        "input_sha256": "e2b690a119f71fb97784bfc82b8f3b2948c21b91125e579d6c429a57c39faf4b",
+        "data_sha256": "76487d1e1a014df629430ffb795fbc5bccc4b42517b03a5309c76739949744fe",
+        "request_sha256": "fe8784c5556b9834373c341d97183fbadc863a2606c6de940f74373948260b6e",
+        "request_path": "C:\\Users\\86177\\.codex\\attachments\\1d398155-c104-4251-be2f-7232452db5d0\\Pasted text.txt",
+        "software": {
+          "D:/CATKINAS.p": "2b70a3511a19065f843b65d8601874700dd792e8d31d620046ef3805df399ff0",
+          "D:/BaiduNetdiskDownload/bin/matlab.exe": "6dc32276086121e44edf4846f033066ba5b0fae9bad002d8917a411e0a59afa9",
+          "D:/Zacros4.0/bin/Zacros.exe": "84a8f88d6df633eeea9eeac8aa9227237cdf2564a4dc72e0cab8a18c4ce119d2"
+        },
+        "thermal_K": 600,
+        "initial_CO_ML": 0.0625,
+        "initial_H_ML": 0.25,
+        "normalization": "one closed 4x4 patch, u=k_B1*t",
+        "authorization_basis": "Owner's explicit request §9 for local qualified exploratory kinetic execution; no production or project-result qualification.",
+        "max_wall_seconds": 210,
+        "configuration": "INPUT_phase25.m",
+        "raw_directory": "D:\\SBQ123_fe110_preexecution_run\\catkinas-01\\native",
+        "exit_code": 1,
+        "timed_out": false,
+        "wall_s": 119.38891110000077,
+        "raw_hashes": {
+          "CATKINAS.p": "2b70a3511a19065f843b65d8601874700dd792e8d31d620046ef3805df399ff0",
+          "console.log": "e1221efa926facb56efc5aa09c653b36249fd34f50ebc8af670f96866bfa727b",
+          "INPUT_phase25.m": "e2b690a119f71fb97784bfc82b8f3b2948c21b91125e579d6c429a57c39faf4b",
+          "ReadMe": "85a53e7f8613d6d3312a2b65845bfc15fc62f5d9e6e50cf78e5fe1c569e748b3",
+          "result_phase25/Input_phase25_1": "e2b690a119f71fb97784bfc82b8f3b2948c21b91125e579d6c429a57c39faf4b",
+          "result_phase25/log1": "335d7e601e45a53f20dd3f2ea2ceb664bc5e53ac1710bf0409b761238d6d6691",
+          "result_phase25/log1.err": "c30e1f762c78e1e9c6943ceb2cb46be13d57c7cee23af8cf25185d4ce201f58d"
+        }
+      },
+      "reason": "All six surface tokens classified as intermediates; no total reaction; native MATLAB error: unrecognized function or variable sr. No MAT or trajectory.",
+      "deck_echo_matches_lines": true,
+      "runtime_source": "D:/CATKINAS.p supplied build label 20261106, SHA verified against existing acceptance inventory"
+    },
+    {
+      "run": "catkinas-02-ode",
+      "native_record": {
+        "id": "d1669888-7224-4c1e-b0b2-c7ae07746674",
+        "scope": "Authorized exploratory independent-patch solver test",
+        "host": "local Windows, serial",
+        "input_sha256": "926f47670032359de8e42ca56a63b3182d666155ab3d9a060e60f99dcc2d83f3",
+        "base_input_sha256": "e2b690a119f71fb97784bfc82b8f3b2948c21b91125e579d6c429a57c39faf4b",
+        "requested_native_ode_plot": true,
+        "data_sha256": "76487d1e1a014df629430ffb795fbc5bccc4b42517b03a5309c76739949744fe",
+        "request_sha256": "fe8784c5556b9834373c341d97183fbadc863a2606c6de940f74373948260b6e",
+        "request_path": "C:\\Users\\86177\\.codex\\attachments\\1d398155-c104-4251-be2f-7232452db5d0\\Pasted text.txt",
+        "software": {
+          "D:/CATKINAS.p": "2b70a3511a19065f843b65d8601874700dd792e8d31d620046ef3805df399ff0",
+          "D:/BaiduNetdiskDownload/bin/matlab.exe": "6dc32276086121e44edf4846f033066ba5b0fae9bad002d8917a411e0a59afa9",
+          "D:/Zacros4.0/bin/Zacros.exe": "84a8f88d6df633eeea9eeac8aa9227237cdf2564a4dc72e0cab8a18c4ce119d2"
+        },
+        "thermal_K": 600,
+        "initial_CO_ML": 0.0625,
+        "initial_H_ML": 0.25,
+        "normalization": "one closed 4x4 patch, u=k_B1*t",
+        "authorization_basis": "Owner's explicit request §9 for local qualified exploratory kinetic execution; no production or project-result qualification.",
+        "max_wall_seconds": 210,
+        "configuration": "INPUT_phase25.m",
+        "raw_directory": "D:\\SBQ123_fe110_preexecution_run\\catkinas-02-ode\\native",
+        "exit_code": 1,
+        "timed_out": false,
+        "wall_s": 65.8913819999998,
+        "raw_hashes": {
+          "CATKINAS.p": "2b70a3511a19065f843b65d8601874700dd792e8d31d620046ef3805df399ff0",
+          "console.log": "4d7ff21dfd5258f4fb4ebd135fa916476eb15c7dea166451ed16965e48124e3f",
+          "INPUT_phase25.m": "926f47670032359de8e42ca56a63b3182d666155ab3d9a060e60f99dcc2d83f3",
+          "ReadMe": "85a53e7f8613d6d3312a2b65845bfc15fc62f5d9e6e50cf78e5fe1c569e748b3",
+          "result_phase25/Input_phase25_1": "926f47670032359de8e42ca56a63b3182d666155ab3d9a060e60f99dcc2d83f3",
+          "result_phase25/log1": "2a743c546b12225ba2257fb322202197cf2200759f1b96e669281a0f19029946",
+          "result_phase25/log1.err": "c30e1f762c78e1e9c6943ceb2cb46be13d57c7cee23af8cf25185d4ce201f58d"
+        }
+      },
+      "reason": "All six surface tokens classified as intermediates; no total reaction; native MATLAB error: unrecognized function or variable sr. No MAT or trajectory.",
+      "deck_echo_matches_lines": true,
+      "runtime_source": "D:/CATKINAS.p supplied build label 20261106, SHA verified against existing acceptance inventory"
+    }
+  ],
+  "alternative_mean_field": {
+    "source": "MATLAB ode15s, independent of CATKINAS equation generator; traceable same input numbers",
+    "input_sha256": "e2b690a119f71fb97784bfc82b8f3b2948c21b91125e579d6c429a57c39faf4b",
+    "script_sha256": "b98f0e6e8a92c858ced7c4dd957d0e7fb3be344952b4bb73b5f5fbc4400be73b",
+    "u": "t * k_B1_forward, dimensionless",
+    "solver_version": "MATLAB R2025b 25.2.0.2998904",
+    "probability_first_cleavage_A_B_C": [
+      0.9107957549577792,
+      0.08920424504211505,
+      1.0567939162474424e-13
+    ],
+    "max_tolerance_difference": 1.933356197358904e-09,
+    "max_atom_residual_per_cell": 8.604228440844963e-16,
+    "raw_outputs": {
+      "D:\\SBQ123_fe110_preexecution_run\\matlab-ode15s-windows\\closed_transient.csv": "dc292bc1e3b9eab3b8b2550328083147a897217df8dd806841dede3ec4730d2c",
+      "D:\\SBQ123_fe110_preexecution_run\\matlab-ode15s-windows\\closed_transient.mat": "3c398789236cb282efd06c48cf986f0fc20bdfecd0af29fdb14aac653d927479",
+      "D:\\SBQ123_fe110_preexecution_run\\matlab-ode15s-windows\\window_flux.csv": "1cfc5b67b8055bb8af07274ea6d3e7caad86026db0b2b3cc3da36b6d0e5d300f"
+    },
+    "stdout": "D:\\SBQ123_fe110_preexecution_run\\matlab-ode15s-windows.log"
+  },
+  "regression": {
+    "xml": "D:\\SBQ123_fe110_preexecution_run\\native-regression.xml",
+    "sha256": "8da52fc9e378ff3cb3a96b5fed3ac931f39b083d3d9567914aa55b2632df30eb",
+    "skip_reasons": [
+      "explicit native exact-benchmark approval required"
+    ]
+  }
+}

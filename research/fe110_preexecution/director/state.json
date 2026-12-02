@@ -1,0 +1,130 @@
+{
+  "session_id": "412e6069-ce3b-43fe-9e19-cbb9165c3997",
+  "session_database": "D:\\SBQ123_fe110_literature_run\\session.db",
+  "status": "paused",
+  "plan_version": 40,
+  "generation": 41,
+  "production_state": "AWAITING_APPROVAL",
+  "phase_by_task": {
+    "assessment": "blocked",
+    "atomistic": "failed",
+    "closed_patch_mkm": "failed",
+    "hco_exit_review": "completed",
+    "kinetics": "completed",
+    "mechanism": "completed",
+    "native_patch_kmc": "completed",
+    "production": "awaiting_approval",
+    "vasp_preflight": "completed"
+  },
+  "execution_observations": {
+    "closed_patch_mkm": {
+      "authority": "operator_receipt",
+      "path": "D:\\sbq32-fe110-preexecution\\research\\fe110_preexecution\\director\\closed_patch_mkm-receipt.json",
+      "sha256": "29822a2e0146d7929244c23ae44f9318b65d7e6361c342ab8f2e8cccc71af3da",
+      "source_id": "mkm/execution.json#sha256=ee997a8513704f342922589a7107a3fdb1668334138011c90d486d9047a7a7d6",
+      "status": "failed"
+    },
+    "native_patch_kmc": {
+      "authority": "operator_receipt",
+      "path": "D:\\sbq32-fe110-preexecution\\research\\fe110_preexecution\\director\\native_patch_kmc-receipt.json",
+      "sha256": "b5dfdf467fd15bbdf093d67a8ca9a0aa9a39f550b2e1d47556cd5a9892b0e055",
+      "source_id": "kmc/verification.json#sha256=c082b2c2824c0532efc15740e279c2064c50e109f48dff0095164a0422fea4ab",
+      "status": "finished"
+    },
+    "hco_exit_review": {
+      "authority": "operator_receipt",
+      "path": "D:\\sbq32-fe110-preexecution\\research\\fe110_preexecution\\director\\hco_exit_review-receipt.json",
+      "sha256": "0b04f82886e5694204dd5b294d923b8e012469292b2eddab0a0496ad8d91d7b7",
+      "source_id": "branching/results.json#sha256=75882da78dbc14896596498d7b228c20d9754ea12d2b608cfb1afca67342e61b",
+      "status": "finished"
+    },
+    "vasp_preflight": {
+      "authority": "operator_receipt",
+      "path": "D:\\sbq32-fe110-preexecution\\research\\fe110_preexecution\\director\\vasp_preflight-receipt.json",
+      "sha256": "f2489f0fc3e4b889928d1c7dfe2bffd2db2565a0f8a09f34d4a8f621028deca0",
+      "source_id": "atomistic/qualification.json#sha256=272526e65a3f429ef9b7a40ecf27a36c14df86ed5d0b5c4c7d140e2937beb978",
+      "status": "finished"
+    }
+  },
+  "final_checkpoints": [
+    {
+      "action": "reconcile",
+      "plan_version": 33,
+      "reason": "Native CATKINAS failed both closed-patch attempts. MATLAB ode15s fallback was independently executed.",
+      "result": "closed_patch_mkm",
+      "trigger": {
+        "execution_observation": "29822a2e0146d7929244c23ae44f9318b65d7e6361c342ab8f2e8cccc71af3da"
+      }
+    },
+    {
+      "action": "transition",
+      "plan_version": 34,
+      "reason": "Native CATKINAS failed both closed-patch attempts. MATLAB ode15s fallback was independently executed.",
+      "result": "closed_patch_mkm",
+      "trigger": {
+        "execution_observation": "29822a2e0146d7929244c23ae44f9318b65d7e6361c342ab8f2e8cccc71af3da"
+      }
+    },
+    {
+      "action": "reconcile",
+      "plan_version": 35,
+      "reason": "Native exploratory Zacros ensembles and raw outputs verified.",
+      "result": "native_patch_kmc",
+      "trigger": {
+        "execution_observation": "b5dfdf467fd15bbdf093d67a8ca9a0aa9a39f550b2e1d47556cd5a9892b0e055"
+      }
+    },
+    {
+      "action": "transition",
+      "plan_version": 36,
+      "reason": "Native exploratory Zacros ensembles and raw outputs verified.",
+      "result": "native_patch_kmc",
+      "trigger": {
+        "execution_observation": "b5dfdf467fd15bbdf093d67a8ca9a0aa9a39f550b2e1d47556cd5a9892b0e055"
+      }
+    },
+    {
+      "action": "reconcile",
+      "plan_version": 37,
+      "reason": "Local and whole-network conditional HCO sensitivity reviewed.",
+      "result": "hco_exit_review",
+      "trigger": {
+        "execution_observation": "0b04f82886e5694204dd5b294d923b8e012469292b2eddab0a0496ad8d91d7b7"
+      }
+    },
+    {
+      "action": "transition",
+      "plan_version": 38,
+      "reason": "Local and whole-network conditional HCO sensitivity reviewed.",
+      "result": "hco_exit_review",
+      "trigger": {
+        "execution_observation": "0b04f82886e5694204dd5b294d923b8e012469292b2eddab0a0496ad8d91d7b7"
+      }
+    },
+    {
+      "action": "reconcile",
+      "plan_version": 39,
+      "reason": "Local dry-run and execution gate verified. No production authorization or submission.",
+      "result": "vasp_preflight",
+      "trigger": {
+        "execution_observation": "f2489f0fc3e4b889928d1c7dfe2bffd2db2565a0f8a09f34d4a8f621028deca0"
+      }
+    },
+    {
+      "action": "transition",
+      "plan_version": 40,
+      "reason": "Local dry-run and execution gate verified. No production authorization or submission.",
+      "result": "vasp_preflight",
+      "trigger": {
+        "execution_observation": "f2489f0fc3e4b889928d1c7dfe2bffd2db2565a0f8a09f34d4a8f621028deca0"
+      }
+    },
+    {
+      "action": "pause",
+      "plan_version": 40,
+      "reason": "Awaiting project-owner review and separate production authorization.",
+      "result": null,
+      "trigger": {}
+    }
+  ]
+}

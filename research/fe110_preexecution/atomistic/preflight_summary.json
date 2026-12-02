@@ -1,0 +1,132 @@
+{
+  "status": "AWAITING_APPROVAL",
+  "tasks": {
+    "IS": {
+      "scientific_question": "Stable-state partial-Hessian diagnostic on the local 3x3 branch",
+      "input_bundle_sha256": "28e32559a4f8cb6511308178b0e9106d9aa6b55930b72609d31832fc8e9731b5",
+      "preflight": false,
+      "errors": [
+        "vfa_hard_gate:partial_hessian_policy_bound",
+        "vfa_hard_gate:scope_review_accepted",
+        "vfa_hard_gate:scope_review_identity"
+      ],
+      "checks": {
+        "frequency_structure_bound": true,
+        "active_set_matches_selective_dynamics": true,
+        "reaction_atoms_active": true,
+        "partial_hessian_policy_bound": false,
+        "scope_review_accepted": false,
+        "scope_review_identity": false,
+        "scope_review_structure_bound": true,
+        "scope_review_handoff_bound": true,
+        "scope_review_active_set": true
+      },
+      "cores": 32,
+      "scope_review_signed": false,
+      "execution_decision": "VFA_HARD_GATE_FAILED",
+      "allowed_actions": [],
+      "explicit_authorization_check": "explicit execution authorization is missing or invalid",
+      "source_sha256": "6ed0dcc7bc57e30bce0eca23a94e6b8823dfc543a6bc943dccffcda531daadbf",
+      "mask": [
+        45,
+        46
+      ],
+      "files": {
+        "INCAR": "7aa8a61352e4aec1f8b058aea89b746a4a096d65d4ff72fdc5d1732e3cc0ed81",
+        "KPOINTS": "96e716f7d940b3c4e45534fb8f7b5c09712eef3defc603302142bfebc1ff444e",
+        "POSCAR": "f081caa80f6632266b6357839f8792b9bb0af06996b6ce3d925a4ea69e463872",
+        "POTCAR.spec": "82f9cf06724caaa8799b98a7019c1f2b2339e0e444665682b526c3ff99bc7ffe",
+        "readiness_decision.json": "0c679babc870a7d5af3a028072236156268811550871a4bc65af978c798257f9",
+        "script.lsf": "cd33ce86388d6f34a05348efc4e64508b7d0e7d5d24a3ce5226cc4f9a6a1d9a0",
+        "submission_preflight.json": "ae98bebb5070937b5637dbb190b828ace667fc113be925cb5190140b916df4b9",
+        "vfa_handoff.json": "1f64772ec1902b0e29b97373509300dbdc04d07a82f8b6ed52f5721d9e79ae42",
+        "vfa_scope_review.json": "60d6a657091df7535262a554ef38bc6e8af790c2503c81d95f244f44965a08d8"
+      }
+    },
+    "FS": {
+      "scientific_question": "Stable-state partial-Hessian diagnostic on the local 3x3 branch",
+      "input_bundle_sha256": "b1d3565ef7a28260397c7f2215e3e17a9f4dd7e1a4cbb866d5daf13523175a00",
+      "preflight": false,
+      "errors": [
+        "vfa_hard_gate:partial_hessian_policy_bound",
+        "vfa_hard_gate:scope_review_accepted",
+        "vfa_hard_gate:scope_review_identity"
+      ],
+      "checks": {
+        "frequency_structure_bound": true,
+        "active_set_matches_selective_dynamics": true,
+        "reaction_atoms_active": true,
+        "partial_hessian_policy_bound": false,
+        "scope_review_accepted": false,
+        "scope_review_identity": false,
+        "scope_review_structure_bound": true,
+        "scope_review_handoff_bound": true,
+        "scope_review_active_set": true
+      },
+      "cores": 32,
+      "scope_review_signed": false,
+      "execution_decision": "VFA_HARD_GATE_FAILED",
+      "allowed_actions": [],
+      "explicit_authorization_check": "explicit execution authorization is missing or invalid",
+      "source_sha256": "08ab46f9210e7f2e810eacaa0481c8e1ad3bbf64fc729f21fd66f5ef6ef88d6a",
+      "mask": [
+        45,
+        46
+      ],
+      "files": {
+        "INCAR": "7aa8a61352e4aec1f8b058aea89b746a4a096d65d4ff72fdc5d1732e3cc0ed81",
+        "KPOINTS": "96e716f7d940b3c4e45534fb8f7b5c09712eef3defc603302142bfebc1ff444e",
+        "POSCAR": "4bc8286020039ce1bcc282a696673492224d43369cb88873adb51f42ad76a145",
+        "POTCAR.spec": "82f9cf06724caaa8799b98a7019c1f2b2339e0e444665682b526c3ff99bc7ffe",
+        "readiness_decision.json": "7a6b3a959be4220f4ae44d30583f231f873f8950d72aa1f377ff6a490b4ac83a",
+        "script.lsf": "cd33ce86388d6f34a05348efc4e64508b7d0e7d5d24a3ce5226cc4f9a6a1d9a0",
+        "submission_preflight.json": "d4fc67333a2147d4e53fbbadd59e92f8092ccfd1bb0b2e89c2689d26cb197b3e",
+        "vfa_handoff.json": "a7e9185d6adbf6d628436a6d4259714cff29029f3c091492ff2c437c91775ca2",
+        "vfa_scope_review.json": "f50bbc2889441e19096f78a6b669214a5435e61176d5ec7c44ec8b25161db517"
+      }
+    },
+    "HCO": {
+      "scientific_question": "Stable-state partial-Hessian diagnostic on the local 3x3 branch",
+      "input_bundle_sha256": "f1f6bca9cc99b20c3b179507408baa929603472c814e07a323a31418d216a36d",
+      "preflight": false,
+      "errors": [
+        "vfa_hard_gate:partial_hessian_policy_bound",
+        "vfa_hard_gate:scope_review_accepted",
+        "vfa_hard_gate:scope_review_identity"
+      ],
+      "checks": {
+        "frequency_structure_bound": true,
+        "active_set_matches_selective_dynamics": true,
+        "reaction_atoms_active": true,
+        "partial_hessian_policy_bound": false,
+        "scope_review_accepted": false,
+        "scope_review_identity": false,
+        "scope_review_structure_bound": true,
+        "scope_review_handoff_bound": true,
+        "scope_review_active_set": true
+      },
+      "cores": 32,
+      "scope_review_signed": false,
+      "execution_decision": "VFA_HARD_GATE_FAILED",
+      "allowed_actions": [],
+      "explicit_authorization_check": "explicit execution authorization is missing or invalid",
+      "source_sha256": "f42638ddcdc12d99a6ee801a5106285f0dc62952cbb114140364b640a715d5b9",
+      "mask": [
+        45,
+        46,
+        47
+      ],
+      "files": {
+        "INCAR": "edcd71af297db2ac76da0503be2295ede337399b4bda501258e8dca2395b8c34",
+        "KPOINTS": "96e716f7d940b3c4e45534fb8f7b5c09712eef3defc603302142bfebc1ff444e",
+        "POSCAR": "d83ff2d72acbb1980ae90b7671d4da72aa5f4737c46e27ba20731b65993a39f4",
+        "POTCAR.spec": "da4e83a0072517c5c724a5d0b7c56ec45828b5c6e59a0fa3ed99bb54ce84c74f",
+        "readiness_decision.json": "7021d8cbe1e30ce21350b1869b14f1d44af163e5f1ef755d7360017653bedf1b",
+        "script.lsf": "cd33ce86388d6f34a05348efc4e64508b7d0e7d5d24a3ce5226cc4f9a6a1d9a0",
+        "submission_preflight.json": "49f9bc2c105c0c9ffd99484c66686c8c97aaf3d52e2f280ebaed7c2951172eaa",
+        "vfa_handoff.json": "53d4845b87e58cce2d0760b4c8f82d71147b896fd98f540ecec5205918ff38a6",
+        "vfa_scope_review.json": "28b15e944c9abb368508401f3c78186fed0c14a5533a819a2e9b4e221d1aa047"
+      }
+    }
+  }
+}

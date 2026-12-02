@@ -1,0 +1,92 @@
+{
+  "format": "local-reduced-patch-execution-review/1",
+  "classification": "actual local native exploratory execution only",
+  "registered_physical_fe": "BLOCKED",
+  "attachment_sha256": "fe8784c5556b9834373c341d97183fbadc863a2606c6de940f74373948260b6e",
+  "source_profile_sha256": "76487d1e1a014df629430ffb795fbc5bccc4b42517b03a5309c76739949744fe",
+  "engine": {
+    "version": "Zacros 4.0 (native general_output)",
+    "binary_sha256": "84a8f88d6df633eeea9eeac8aa9227237cdf2564a4dc72e0cab8a18c4ce119d2",
+    "path": "D:\\Zacros4.0\\bin\\Zacros.exe"
+  },
+  "software": {
+    "python": "3.13.9",
+    "numpy": "2.3.5",
+    "scipy": "1.16.3",
+    "matplotlib": "3.10.6"
+  },
+  "actual_calls": {
+    "raw_directories": 50,
+    "successful_full_and_first_passage": 36,
+    "successful_HCO_sensitivity": 12,
+    "successful_pilot": 1,
+    "abnormal_native_parser": 1
+  },
+  "failed_attempt": {
+    "folder": "D:\\SBQ123_fe110_preexecution_run\\kmc\\reversible_16_22813",
+    "receipt_sha256": "0a52dada122e33478e0af066d3476904e7e2e1171632de0496851a17c916a378",
+    "process_exit_code": 0,
+    "fatal_native_message": "Error code 1019: process_statistics on time 1 invalid; native real literal required. No species or propensity outputs. New run directory preserved the failure."
+  },
+  "archive": {
+    "absolute_path": "D:\\SBQ123_fe110_preexecution_run\\kmc-native-raw.zip",
+    "sha256": "c3ea5333d48e528b76074210570bbd43680ac360d5644681bcf9294b895424e9",
+    "bytes": 1325655,
+    "all_members_roundtripped_against_original_files": true
+  },
+  "comparability": {
+    "units": "reduced u for native time; count flux per 16 primitive cells per patch per u; C* excludes C bound in CO/HCO/CH and O* excludes O bound in CO/COH/OH. First-cleavage denominators and censoring are separate from the reversible ensemble.",
+    "sampling": "Noninteracting single-patch events only. 6 disjoint independent seeds x 3 sample sizes x 2 models; 12 extra prefactor seeds. Compare finite windows rather than overshooting final native event. No geometric finite-size conclusion.",
+    "warning_4008": "Mechanism is encoded as directed native blocks. Both rates come from one saddle for every reversible edge; checked individually. First-passage deliberately absorbs products.",
+    "warning_801002": "No more enabled processes when all patches are in absorbing states; verifies finite first-passage ensemble exhaustion. No poisoning claim about a physical Fe surface."
+  },
+  "kinetics_next": "First constrain relative free energies of activation/partition-function and symmetry factors for HCO return, cleavage and direct route on the matching 4H motif. Existing native sampling resolves the prominent A/B competition; more rare-event sampling will not calibrate these kinetic parameters. No new full barrier campaign before that check.",
+  "execution_limits": {
+    "one_local_serial_process_at_a_time": true,
+    "native_max_steps": 100000,
+    "native_wall_seconds": 30,
+    "outer_timeout_seconds": 45,
+    "no_hpc": true,
+    "no_dft": true
+  },
+  "commands": {
+    "cwd": "D:\\sbq32-fe110-preexecution\\research\\fe110_preexecution\\kmc",
+    "pilot": "C:/Anaconda/python.exe -B native_study.py --root RAW --request ORIGINAL_TASK_FILE --pilot",
+    "ensemble": "C:/Anaconda/python.exe -B native_study.py --root RAW --request ORIGINAL_TASK_FILE",
+    "sensitivity": "C:/Anaconda/python.exe -B native_study.py --root RAW --request ORIGINAL_TASK_FILE --sensitivity",
+    "analysis": "C:/Anaconda/python.exe -B analyze.py --root RAW --owner C:/Users/86177/Desktop/work --out results",
+    "test": "C:/Anaconda/python.exe -B -m pytest -q -o addopts= -p no:cacheprovider --confcutdir=. test_native_study.py",
+    "raw": "D:\\SBQ123_fe110_preexecution_run\\kmc",
+    "original_task_file": "C:/Users/86177/.codex/attachments/1d398155-c104-4251-be2f-7232452db5d0/Pasted text.txt"
+  },
+  "test_suites": {
+    "adapter-regression": {
+      "tests": "43",
+      "errors": "0",
+      "skipped": "0",
+      "failures": "0",
+      "junit_sha256": "ceff380d9c97778b2d73e981fd5b4885c1d78b949ad44f1e39511999b4712729"
+    },
+    "focused": {
+      "tests": "5",
+      "errors": "0",
+      "skipped": "0",
+      "failures": "0",
+      "junit_sha256": "a8fbc8918734ed4986d2c91b112bc891c8f3ddd17938c2d9ecd39e66f19cf1d1"
+    }
+  },
+  "source_hashes": {
+    "native_study.py": "169fb88f94e99252ea6b0efe1d7358866952129931bdd6aeffb4cf0f3b20b385",
+    "analyze.py": "9de3c0da2a5e47d7074ddfe171f8e7bc800e8508c8f76e048254da3673b15136",
+    "test_native_study.py": "53d9041c4aa470371a107bc7f880f5e7b12f7ae3bd091cd7228d0d96ee5ed043",
+    "qualification.json": "a736172c17e64f22aad48a07ef15d1fd2139fbf4af956904a95a7b26da1da7b7"
+  },
+  "result_hashes": {
+    "first-cleavage.json": "ca6cafe540f875833b4131281862e1254a8884ccba709662147995a79583fc12",
+    "native-ensemble.csv": "be3407711607a0892ec3a9b31239b124d2e929f47f9a6666c800d25a7c54146a",
+    "native-prefactor-seeds.csv": "e5ca412794b8d62cff4fb1a8c233b3dca9eeef15f1dd6ff89cf3a3687f316f26",
+    "native-runs.csv": "3234b143955599359249d50968bbb798d3b46948b2139398f958bcd00e68bac5",
+    "native-transient.png": "f822844b638fd7ac7b4856709cac723f497a83448f56cefbd0f04e1a8c8203d9",
+    "seed-windows.csv": "809781523003ea372ea57afd226139cfd86431cec0e3c5c2002b6f647f70bc4a"
+  }
+}

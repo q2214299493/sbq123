@@ -1,0 +1,9 @@
+# Preserve native and hash-bound evidence bytes across checkouts.
+kmc/qualification.json -text !eol whitespace=cr-at-eol
+kmc/results/first-cleavage.json -text !eol whitespace=cr-at-eol
+mkm/closed_transient.csv -text !eol whitespace=cr-at-eol
+mkm/window_flux.csv -text !eol whitespace=cr-at-eol
+*.m text eol=lf
+SHA256SUMS text eol=lf
+# Original CONTCAR spacing participates in the historical structure digest.
+atomistic/HCO_9606914/relaxed_reference.vasp whitespace=-blank-at-eol

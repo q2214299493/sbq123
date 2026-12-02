@@ -1,0 +1,68 @@
+{
+  "job": "9606914",
+  "calculation_id": "fe110_ads_9606914",
+  "registry_jobs": [
+    [
+      "9606914",
+      "~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708/CHO_formyl_Cend/top"
+    ],
+    [
+      "9606915",
+      "~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708/CHO_formyl_Cend/hollow"
+    ],
+    [
+      "9606916",
+      "~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708/CHO_formyl_Oend/top"
+    ],
+    [
+      "9606917",
+      "~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708/CHO_formyl_Oend/hollow"
+    ]
+  ],
+  "sources": {
+    "calculations/fe110_reico_pilot300_20261022/energy_reaction_sidecar_20261113_v1/remote_additional_evidence.json": "a6c55d282f320b39685257daac3173d61b68811d2113370db002b4c09f5433f8",
+    "outputs/aqcat25_fe45_calibration_v1/labels.json": "b3bf5314ddf1fc8df53da8eb7a2a42eec7f5621f10dc9e749348d83c41729dc6",
+    "outputs/aqcat25_fe45_calibration_v1/structures/cho_cend_top.vasp": "f42638ddcdc12d99a6ee801a5106285f0dc62952cbb114140364b640a715d5b9",
+    "calculations/fe110_reico_pilot300_20261022/combined_force_package_20261113_v1/structures/prior__replay_cho_cend_top.vasp": "f42638ddcdc12d99a6ee801a5106285f0dc62952cbb114140364b640a715d5b9"
+  },
+  "raw_CONTCAR_sha256": "f42638ddcdc12d99a6ee801a5106285f0dc62952cbb114140364b640a715d5b9",
+  "original_OUTCAR_sha256_from_receipt": "b0efe9816dcea881f6371704ffc7385141c97006f411465f023ccea6c305252d",
+  "calculator_input_sha256": {
+    "INCAR": "9ebaabc5190c6df5421e12bbbc19e6f013c1a9922ea8fcd8697e3f3f764a7f7c",
+    "KPOINTS": "96e716f7d940b3c4e45534fb8f7b5c09712eef3defc603302142bfebc1ff444e",
+    "POSCAR": "32b9b0b4432e49338ecb6af30a810801d311dcd41ac9eedab3dc458459560d60"
+  },
+  "POTCAR_sha256": "e3bc41a37d795bfcf1b1dc9a2a9ddfb5ef86aa5dc9aa0ac5a3583471a0982f85",
+  "POTCAR_titles": [
+    "TITEL  = PAW_PBE Fe 06Sep2000",
+    "TITEL  = PAW_PBE C 08Apr2002",
+    "TITEL  = PAW_PBE O 08Apr2002",
+    "TITEL  = PAW_PBE H 15Jun2001"
+  ],
+  "frame": 119,
+  "representation_tolerance_A": 5.1e-06,
+  "coordinate_max_absolute_component_error_A": 4.9989048278575865e-06,
+  "free_atom_Fmax_eV_A": 0.01582127235717785,
+  "distances_A": {
+    "C-O": 1.3120703195947132,
+    "C-H": 1.1114311136907098,
+    "O-H": 2.028087047185777
+  },
+  "nearest_Fe": {
+    "C": {
+      "Fe_one_based": 42,
+      "distance_A": 1.8650137652700445
+    },
+    "O": {
+      "Fe_one_based": 40,
+      "distance_A": 1.9277181810909465
+    },
+    "H": {
+      "Fe_one_based": 42,
+      "distance_A": 2.5614053406985273
+    }
+  },
+  "energy_TOTEN_eV_local_only": -375.09016899,
+  "interpretation": "C-bound H and intact C-O; C and O coordinate different Fe. The top-start label describes the input.",
+  "limits": "One H in the formyl, zero spectator H. No fresh raw OUTCAR access or local magnetic table in selected frame."
+}

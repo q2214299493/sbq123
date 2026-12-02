@@ -1,0 +1,174 @@
+{
+  "network": "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda",
+  "dataset": "15be40bec83c836dd4b4b8038b9ef51f427ce976c85525e93cf646313d629046",
+  "configuration": {
+    "dataset_version": "15be40bec83c836dd4b4b8038b9ef51f427ce976c85525e93cf646313d629046",
+    "temperature_K": 600,
+    "total_pressure_bar": 0,
+    "partial_pressure_bar": {},
+    "catkinas": {
+      "aliases": {
+        "CO": "CO",
+        "C": "C",
+        "O": "O",
+        "H": "H",
+        "HCO": "HCO",
+        "COH": "COH",
+        "CH": "CH",
+        "OH": "OH"
+      },
+      "initial_coverages": {
+        "CO": 0.0625,
+        "C": 0.0,
+        "O": 0.0,
+        "H": 0.25,
+        "HCO": 0.0,
+        "COH": 0.0,
+        "CH": 0.0,
+        "OH": 0.0
+      },
+      "MaxTime": 3,
+      "MaxOdeTime": 3
+    }
+  },
+  "inherited_snapshot_reproduced": true,
+  "original_reported_fields": {
+    "Endpoint structure reference missing": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Missing species structure association": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "No matching reversible native equation in the accepted cycle": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "No verified closed turnover with these connected molecular and vacancy roles": [
+      "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda"
+    ],
+    "Missing kinetic parameter binding": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Missing compatible free energies": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Missing kinetic parameters or rate law": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Kinetic parameter set with units, standard states, validity range and sources missing": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Rate law, scoped parameter review and applicability not supplied": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Operating conditions and native configuration required": [
+      "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda"
+    ],
+    "Missing verified reference-site-pair normalization": [
+      "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda"
+    ]
+  },
+  "after_configuration": {
+    "Endpoint structure reference missing": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Missing species structure association": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "No matching reversible native equation in the accepted cycle": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "No verified closed turnover with these connected molecular and vacancy roles": [
+      "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda"
+    ],
+    "Missing kinetic parameter binding": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Missing compatible free energies": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Missing kinetic parameters or rate law": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Kinetic parameter set with units, standard states, validity range and sources missing": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Rate law, scoped parameter review and applicability not supplied": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2"
+    ],
+    "Missing verified reference-site-pair normalization": [
+      "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda"
+    ]
+  },
+  "config_validated_for_execution": false,
+  "source_hashes": {
+    "scripts/reaction_network/builder.py": "da0a01e927c5bee48502f9608a66b12a19f0073453f8bb6bde20becdc8896073",
+    "scripts/kinetic_parameters/engine.py": "26fb578036f86faed1eadb22ae8ea2b969c17e06921aa038380751c8c861c5d9",
+    "scripts/baseline_mkm/network_mapping.py": "a38d218fb4f0d172a680995acb80cb4aef1397bfe108460bcf3b831d7f984802",
+    "scripts/baseline_mkm/mapping_scope.py": "f8b01cfea317b3f82936d91b1302d07612905aaa0d121fe8dddf5ebfd780c30e",
+    "scripts/baseline_mkm/single_point.py": "52a1dd47bd99d88b9c0f9bc5dd4e29cf97e97cefd34a3f66efb8f2fceb37063d"
+  }
+}

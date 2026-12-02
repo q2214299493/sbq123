@@ -1,0 +1,105 @@
+{
+  "checked_input_sha256": "375d8fd5585b9f0a5aba52986163d5b5c4004ed11af3cb40caeaecda8676b1dd",
+  "input": "../../fe110_transient/literature/evidence.json",
+  "unchanged_inventory_count": 8,
+  "paper_coverage": {
+    "yin_2019": {
+      "doi": "10.1016/j.jcat.2019.03.007",
+      "source": "https://doi.org/10.1016/j.jcat.2019.03.007",
+      "assessment": "Four local H per CO on p(4x4) four-layer Fe(110). Fig S4 five pairs of energetic barriers from one profile; default ZPE in the parent source review. Zero-point corrections alone do not give a 600 K Gibbs barrier. SI microkinetics section pp S4ff uses harmonic qTS/qIS. S5 pS10 lists direct k values under conditional facet attribution; S6 is C1+C1 coupling prefactors, not these HCO channels. S8 lists ZPE-uncorrected and corrected values for other steps. Neither q_TS7/q_TS6 nor a degeneracy ratio for the HCO exits was located."
+    },
+    "gong_2020": {
+      "doi": "10.3390/catal10050527",
+      "source": "https://doi.org/10.3390/catal10050527",
+      "assessment": "p(4x4), one CO + two H. Table 3 p10, Eq 1–2 p11 and Fig S5 p6. DFT barriers, 600 K harmonic-TST rates based on qTS/qIS. ZPE convention of Fig S5 is not separately established. Reconstructed B1 and B2 forward effective prefactors at 600 K are derived values. The missing return prefactor from HCO and two-H spectator motif preclude using them as Yin four-H exit odds."
+    },
+    "jiang_2004": {
+      "doi": "10.1016/j.susc.2004.07.035",
+      "source": "https://doi.org/10.1016/j.susc.2004.07.035",
+      "assessment": "Seven-layer Fe(110), no H, 0.25 ML CO, PBE. Fig 5 p173. Embedded carbon product and surface adsorbed O. No two-exit finite-temperature kinetics eligible. The electronic 1.52 eV on-top barrier is a different product-basin comparison."
+    },
+    "wang_2014": {
+      "doi": "10.1021/cs500287r",
+      "source": "https://doi.org/10.1021/cs500287r",
+      "assessment": "Fe(110), no H, first scission of 1–5 CO on p(3x4). Table 2 p1997 gives uncorrected energies; SI Table S1 pS4 supplies paired single-CO ZPE check. It changes 1.51 to 1.48 eV and reaction energy from −0.46 to −0.42 eV. This is not a quantified correction for any hydrogenated motif."
+    },
+    "li_2019": {
+      "doi": "10.1016/j.susc.2019.121456",
+      "source": "https://doi.org/10.1016/j.susc.2019.121456",
+      "assessment": "Metallic Fe(110), CO coverage 0.04–0.75 ML. Author Results passage/Table 1/Fig 1 reports CHO formation energies and barriers. At 0.25 ML the forward barrier is 0.61 eV. Physical H arrangement, complete reverse rates, entropy and correction convention were not verified. Our local checksum covers publication metadata only."
+    },
+    "amaya_2020": {
+      "doi": "10.1016/j.molstruc.2019.127188",
+      "source": "https://doi.org/10.1016/j.molstruc.2019.127188",
+      "assessment": "Fe(100) MKM/KMC topology, Eqs 1–7; no Fe(110) rate transferred. Repository full attachment restricted. Facet-specific parameters and uncertainties unqualified for the Yin case."
+    },
+    "elahifard_2012": {
+      "doi": "10.1002/cphc.201100759",
+      "source": "https://doi.org/10.1002/cphc.201100759",
+      "assessment": "Fe(100) DFT direct/HCO/COH mechanisms in the publication record. Competing mechanism evidence only. No exact Fe(110) rate or prefactor qualifies."
+    },
+    "broos_2020": {
+      "doi": "10.1016/j.cattod.2019.02.015",
+      "source": "https://doi.org/10.1016/j.cattod.2019.02.015",
+      "assessment": "Theta-Fe3C low-index planes, Table 3 and Fig 6; carbide (110) facet chemistry and reactant ensembles differ from bcc Fe(110). No finite-temperature constant or thermal convention borrowed."
+    }
+  },
+  "raw_bytes_verified": {
+    "gong_paper": {
+      "file": "D:/sbq32-fe110-literature-transient/research/fe110_transient/literature/source_cache/gong_pdf.pdf",
+      "sha256": "3bd13fec9009466a0a1b4a9aefcbfc29280685516cff35e2d3d0b22309514b80",
+      "source_content": "primary full paper"
+    },
+    "gong_si": {
+      "file": "D:/sbq32-fe110-literature-transient/research/fe110_transient/literature/source_cache/gong_si_guess.pdf",
+      "sha256": "0da92ab03635ec69ac5d793075cfd428bd5fd1d49e592f882e9680a5a81ab502",
+      "source_content": "publisher supplement, Fig S5 visually read"
+    },
+    "jiang_paper": {
+      "file": "D:/sbq32-fe110-literature-transient/research/fe110_transient/literature/source_cache/jiang.pdf",
+      "sha256": "e6c3e1f7500f25d241f076e1376e1005085fc45a957cfeaeb8dfb6c39761e25c",
+      "source_content": "author-hosted journal PDF"
+    },
+    "wang_paper": {
+      "file": "D:/sbq32-fe110-literature-transient/research/fe110_transient/literature/source_cache/wangpdf.pdf",
+      "sha256": "0d7fce90eb7b9fffe15b6c4cfc4399648ee3b2ae4becf8dc0415aebeae0b858d",
+      "source_content": "original journal article reproduced in author dissertation, document pages 60–74"
+    },
+    "wang_si": {
+      "file": "D:/sbq32-fe110-literature-transient/research/fe110_transient/literature/source_cache/wang_si_pdf.pdf",
+      "sha256": "c9e70f3a1c5e7fc0b9424f2cb2601d57c5e2feebddab4554b80a1d562359e295",
+      "source_content": "ACS publisher SI; DOI 10.1021/cs500287r.s001"
+    },
+    "li_metadata": {
+      "file": "D:/sbq32-fe110-literature-transient/research/fe110_transient/literature/source_cache/li_crossref.json",
+      "sha256": "9ab177adeeb6ac2acc1c84dde3cedbb91ae5008fd6a7842c0d70446a49bc18f8",
+      "source_content": "bibliographic metadata, not the numerical table"
+    },
+    "amaya_metadata": {
+      "file": "D:/sbq32-fe110-literature-transient/research/fe110_transient/literature/source_cache/amaya.json",
+      "sha256": "947b639519f0c67508b8f261bec0fa87936564e59dd78a4015a1a8e531ec1247",
+      "source_content": "repository metadata, full document endpoint returned HTTP 401"
+    },
+    "elah_record": {
+      "file": "D:/sbq32-fe110-literature-transient/research/fe110_transient/literature/source_cache/elah.html",
+      "sha256": "d69217d9727e0583e7a1b208fc563d6434abd438e360e518e08a78e40ef0dd49",
+      "source_content": "institutional author publication record"
+    },
+    "broos_paper": {
+      "file": "D:/sbq32-fe110-literature-transient/research/fe110_transient/literature/source_cache/broos.pdf",
+      "sha256": "2749e58b2e64e69555c0349d9259bd7754d7805ea4f633545b501e2d42406e91",
+      "source_content": "author-hosted primary article"
+    },
+    "yin_si": {
+      "file": "D:/SBQ123_fe110_literature_run/primary/yin-si.docx",
+      "sha256": "d92d66a21e3725485c6406f6728535a9a3332e8421299c6e97a74ae7afedbf83",
+      "source_content": "primary supporting information; inspected S4/S5 pp S10 and Fig S4 pS18"
+    }
+  },
+  "Gong_600K_forward_effective_A_from_k_and_Ea_s_inverse": {
+    "HCO_formation": 717787181509.6241,
+    "HCO_cleavage": 2696846999324.2515,
+    "CH_dehydrogenation": 1698201556335.7837
+  },
+  "verification_scope": "Only retrieved primary files are checked as originals. Missing or inaccessible full texts retain their original qualification. No published Arrhenius prefactor was inferred from temperature-independent rates at other temperatures; the effective A values above apply at 600 K."
+}

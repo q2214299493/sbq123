@@ -1,0 +1,47 @@
+{
+  "scientific_question": "Which process controls the first C–O cleavage event in a prearranged unpromoted Fe(110) CO+4H patch at 600 K, and does an HCO visit return or cleave?",
+  "scope": "Numerical influence ranking is conditional on the inherited six-state renewal model. Relative uncertainties cannot be statistically ranked without distributions. Independent-tile trajectories cannot identify true Fe lattice correlations.",
+  "decision": "Prioritize recovery of matched transition-state vibrational data and counting of physically eligible configurations before proposing further barrier searches. The inferred distance to the global A/B crossover is only 0.1213 eV when changing TS7 alone; input count alone gives no cost estimate.",
+  "quantities": [
+    {
+      "name": "TS7 versus TS6 vibrational partition-function ratio and relative thermal enthalpy corrections",
+      "reason": "The competing exits share HCO, so its partition function cancels when both use exactly the same basin and atom set. Available figures lack both full saddle spectra, consistent mode treatment and independent channel multiplicities.",
+      "scientific_importance": "Determines probability of cleavage per HCO visit. No additional HCO bulk energy or a denser stochastic trajectory can supply this ratio.",
+      "source": "Yin DOI 10.1016/j.jcat.2019.03.007 SI Fig S4 pS18; pp S4ff same paper harmonic TST; results.json",
+      "required_action": "First request/read available raw TS6/TS7 spectra and mapped structures. Verify matching CO+4H spectator geometry, one correctly directed unstable mode, same functional, magnetic branch, finite-displacement active atoms, low-frequency convention and connectivity. If unavailable propose paired, separately authorized local VFA after verifying mapped stationary points; add minima for absolute rates and detailed balance.",
+      "blocks_exploratory": false,
+      "blocks_formal": true,
+      "owner_approval": "Required for new calculations; not needed for reanalysis of existing files."
+    },
+    {
+      "name": "Effective TS7 versus TS1 partition-function and multiplicity ratio",
+      "reason": "A/B net competition compares encounter rates times the probability that a formed intermediate commits. Near reference B is sensitive to TS7 and direct TS1, less sensitive to speeding both directions through TS6.",
+      "scientific_importance": "Reference dlog(B/A)/dlog(pair factors) = +0.9975 for TS7, +0.00248 for TS6, −1 for TS1. A/B equality at TS7-only factor 10.45; local HCO exit equality needs 401.68.",
+      "source": "Yin SI Fig S4; outputs results.json and sensitivity.csv",
+      "required_action": "Recover TS1 spectrum and the phase-space normalization used for S5. Use TS7 and TS1 in the same p(4x4) CO+4H geometry family. Include allowed direction multiplicities exactly once. Test whether the resulting uncertainty bracket crosses 10.45 before prioritizing more barrier searches.",
+      "blocks_exploratory": false,
+      "blocks_formal": true,
+      "owner_approval": "New VFA/TS work goes through normal owner approval."
+    },
+    {
+      "name": "State geometries, local H mobility and accessible event multiplicities",
+      "reason": "The source shows one local arrangement, with no validated enumeration of equivalent adsorption/TS ensembles for kinetic lattice events. A declared unit count pertains to one prepared patch only.",
+      "scientific_importance": "Changes microscopic channel counts and whether returning to CO renews the same hazard. A simple degeneracy multiplier is invalid for kinetically isolated HCO substates.",
+      "source": "Yin SI Fig S4; inherited metadata and the existing formal lattice gate",
+      "required_action": "Recover exact coordinates with atom IDs; identify inequivalent H arrangements and vacancies, verified neighboring site classes and multi-site footprints from surface chemistry. Count allowed events without double-counting rotated copies. If no observed transition connects arrangements, model them as separate hypotheses rather than a degeneracy.",
+      "blocks_exploratory": false,
+      "blocks_formal": true,
+      "owner_approval": "Review structure mapping before production or formal lattice qualification."
+    },
+    {
+      "name": "Competing COH channels and truncation",
+      "reason": "COH has a very high 3.01 eV entry barrier in the one source motif. Once formed it nearly always cleaves in the reference, but HCO/COH branches need not preserve these barriers for alternate H-patterns.",
+      "scientific_importance": "Nearly zero reference COH first cleavage does not falsify COH on other motifs. Side reactions and diffusion change return probabilities; closed benchmark omits methane/water and gas feed.",
+      "source": "Yin SI Fig S4 pp S18; Gong SI Fig S5 demonstrates an alternate H motif and a separate CH2O channel",
+      "required_action": "Evaluate only targeted discriminating alternative geometries with existing reviewed endpoints first. Quantify entry-flux bounds before allocating a full COH campaign. Retain COH and any omitted competing channels as explicit uncertainties.",
+      "blocks_exploratory": false,
+      "blocks_formal": "Blocks generalization to other surface arrangements; not an independent prohibition on direct-only exploration.",
+      "owner_approval": "New calculations require scope and budget approval."
+    }
+  ]
+}

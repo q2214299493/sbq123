@@ -1,0 +1,74 @@
+{
+  "temperature_K": 600,
+  "source_sha256": "d92d66a21e3725485c6406f6728535a9a3332e8421299c6e97a74ae7afedbf83",
+  "source_profile": "../../fe110_transient/director/yin_profile.json",
+  "initial_model": "One p(4x4) four-H Yin reactant, eligible local motif, no feed. Common attempt frequency (unknown), unit path multiplicities and fixed source local H arrangement in the reference; first C–O scission stops counting.",
+  "HCO_odds_formula": "k7/k−6 = (g7/g6)(nu7/nu6) exp(ΔΔS‡/R) exp[−(ETS7−ETS6)/(kBT)] only when nu excludes the separate entropy and degeneracy terms. A fitted total prefactor already includes such contributions. Do not count them twice.",
+  "renewal_observable": "Route weights A=kA, B=kB1×kB2/(k−B1+kB2), C=kC1×kC2/(k−C1+kC2). Normalize by their sum. Both directions of each perturbed saddle are scaled together, maintaining the reference microscopic forward/reverse rate ratio. This hitting probability depends on returns to the same initial motif; product recombination occurs after the first hitting event.",
+  "degeneracy_scope": "Ratio of accessible independent channel transition configurations, not a claimed Fe(110) symmetry. An HCO basin microstate multiplicity common to both departures cancels; distinct environments with different exit rates would require separate states. A forward-only multiplicity perturbation can change equilibrium and is not used here.",
+  "entropy_scope": "Entropy-only cases vary transition-state entropy of TS7 with common reactant and fixed thermal enthalpy; equivalently scale both directions through that saddle. Actual vibrational free energy contains non-entropic terms also. No entropy value measured here.",
+  "error_scope": "Scenarios in eV are stress tests, not statistical error bars. Shared HCO energy error cancels in the exit gap. Independent bounded errors in TS6 and TS7 add at their opposite extremes; correlated shifts need an explicit covariance before any probabilistic error statement.",
+  "kinetic_prefactor_ratios": [
+    0.1,
+    1,
+    10,
+    20,
+    100,
+    400,
+    1000
+  ],
+  "activation_entropy_scenarios_J_mol_K": [
+    -25,
+    0,
+    10,
+    20,
+    25,
+    50
+  ],
+  "exit_path_degeneracy_ratios": [
+    0.25,
+    0.5,
+    1,
+    2,
+    4,
+    8
+  ],
+  "barrier_offset_scenarios_eV": [
+    -0.1,
+    -0.05,
+    0,
+    0.05,
+    0.1
+  ],
+  "saddle_error_bounds_eV": [
+    0.005,
+    0.05,
+    0.1
+  ],
+  "S5_direct": {
+    "doi": "10.1016/j.jcat.2019.03.007",
+    "locator": "SI Table S5 pS10, second numeric row of each T block. Full S5 has 7 columns and no facet or numeric prefactor column. Fe(110) assignment by matching S4 order and adsorption magnitude; treat as conditional.",
+    "source_assumptions": "SI microkinetics section pp S4–S5 models gas/CO adsorption at equilibrium and irreversible forward direct scission, with P_CO=3e−5 Pa for S5. Thermal vibration partition functions within harmonic TST. S5 r includes theta_CO theta_v. A prepared single continuously eligible pair is an illustrative closed-inventory extrapolation using k; no rate transfer to the other exits.",
+    "k_per_second_600K": 1.09,
+    "r_per_site_s_600K": 0.00257,
+    "thetaCO_600K": 0.00239,
+    "theta_v_600K": 0.988,
+    "delta_G_ads_as_printed_eV_600K": 0.79,
+    "k_per_second_500K": 0.00239,
+    "r_per_site_s_500K": 1.58e-7,
+    "delta_G_ads_as_printed_eV_500K": 1,
+    "S4_clean_adsorption_magnitude_eV": 1.96,
+    "S4_4H_adsorption_magnitude_eV": 1.98,
+    "S5_gas_CO_chemical_potential_change_eV_600K": 1.1746,
+    "ambiguity": "Printed θCO+θv=0.99039 at 600 K and 0.03009 at 500 K for the candidate row. These values do not close the paper's two-state site balance. Supplied without normalization or repair; not used as initial coverages."
+  },
+  "direct_only_times_s": [
+    0,
+    0.05,
+    0.2,
+    0.5,
+    1,
+    2,
+    5
+  ]
+}

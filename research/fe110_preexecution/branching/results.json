@@ -1,0 +1,34 @@
+{
+  "temperature_K": 600,
+  "thermal_energy_eV": 0.05170399957287,
+  "reference": {
+    "HCO_cleavage_per_visit": 0.0024833318896523363,
+    "COH_cleavage_per_visit": 0.9999999594187603,
+    "B2_to_reverse_B1_rate_ratio": 0.0024895141796042893,
+    "A": 0.91079575495778,
+    "B": 0.0892042450421145,
+    "C": 1.0567939162474473e-13
+  },
+  "HCO_TS7_minus_TS6_eV": 0.31,
+  "local_equal_exits_total_prefactor_ratio": 401.68479785841197,
+  "local_equal_exits_entropy_only_J_mol_K": 49.85075493037786,
+  "entry_B1_over_direct": 39.43935090536438,
+  "B2_only_pair_multiplier_at_equal_A_B": 10.449833006996878,
+  "B2_only_entropy_at_equal_A_B_J_mol_K": 19.510601561413164,
+  "B2_only_TS_shift_at_equal_A_B_eV": -0.12132788144302302,
+  "joint_B1_B2_multiplier_at_equal_A_B": 10.21022883527327,
+  "d_log_B_over_A_d_log_pair_multiplier": {
+    "A": -1.0,
+    "B1": 0.0024833318896523363,
+    "B2": 0.9975166681103477
+  },
+  "HCO_well_only_shift": "Cancels in the local exit probability and eventual A/B/C fractions. Its residence time can still change.",
+  "S5_same_paper_conditional_direct": {
+    "implied_A_s_inverse_if_S4_Ea_applies": 2425956738956.473,
+    "paper_k_thetaCO_thetav_site_inverse_s": 0.0025738388000000004,
+    "published_r_site_inverse_s": 0.00257,
+    "conditional_direct_half_life_s": 0.6359148445504085,
+    "qualification": "One already eligible pair and direct-only absorption; row assignment inferred. Does not calibrate a physical-clock four-H reversible network."
+  },
+  "record_scope": "Rates in first_passage use a common unknown frequency and cancel in fractions. Entropy, multiplicity and saddle scenarios each vary one physical factor unless identified as a pair."
+}

@@ -1,0 +1,242 @@
+{
+  "model": "Yin 600 K reversible independent-patch reduced-clock benchmark",
+  "DOI": "10.1016/j.jcat.2019.03.007",
+  "formal_fe": "BLOCKED",
+  "exploratory_local": "eligible under original current user request sections 8-9",
+  "classes": {
+    "A": "scientific/authority hard blocker for target scope",
+    "B": "evidence limits of a controlled approximation",
+    "C": "technical interface or representation",
+    "D": "restriction when applied beyond its proper scope"
+  },
+  "blockers": [
+    {
+      "id": "directional_rates",
+      "fields_or_rules": [
+        "parameter_set",
+        "model.forward/reverse",
+        "rates",
+        "temperature_K",
+        "energy_reference_id",
+        "standard_states",
+        "energies.gibbs_ev"
+      ],
+      "source_functions": "src/sbq123/common/kinetic_model/kinetic_parameters/engine.py:conditions, missing, generate",
+      "class": "A",
+      "reason": "The physical dataset has no common 600 K accepted rates or compatible activation Gibbs and state free energies. All five rows have null physical rates.",
+      "scientific_importance": "Absolute per-second flux and detailed balance require a common physical scale and compatible ratios. Each source saddle and its end states must share one reference.",
+      "controlled_alternative_and_assumptions": "Use dimensionless Yin same-figure saddle differences, equal attempt frequencies and paired forward/reverse ratios; test different HCO family prefactors.",
+      "lost_applicability": "No seconds scale, thermal activation entropy, scientifically established rate ranking, or transfer to other conditions.",
+      "required_action": "Obtain consistent frequency/prefactor and local thermochemistry or independently reviewed rates; preserve unresolved SI/table sign question.",
+      "blocks_formal_selected_physical_claim": true,
+      "blocks_exploratory_patch": false,
+      "approval": "existing project reviewer must bind the physical mapping/kinetics and the specific native execution request"
+    },
+    {
+      "id": "source_review",
+      "fields_or_rules": [
+        "export_eligible",
+        "reactions[].missing",
+        "scientific_review.subject_sha256"
+      ],
+      "source_functions": "src/sbq123/common/kinetic_model/kinetic_parameters/export_contract.py:validate_export; engine.py:reviewed",
+      "class": "A",
+      "reason": "The physical dataset is blocked before native rendering; positive finite numbers alone do not supply review.",
+      "scientific_importance": "Prevents nonphysical units or an unreviewed derivative entering project kinetics.",
+      "controlled_alternative_and_assumptions": "Prevalidated numerical-control deck with checked source figure and explicitly scoped observations.",
+      "lost_applicability": "Cannot issue a physical export, qualification or native project acceptance receipt.",
+      "required_action": "Bind eligible project dataset, parameters, sources and independent review to their exact versions.",
+      "blocks_formal_selected_physical_claim": true,
+      "blocks_exploratory_patch": false,
+      "approval": "existing project reviewer must bind the physical mapping/kinetics and the specific native execution request"
+    },
+    {
+      "id": "facet_lattice",
+      "fields_or_rules": [
+        "cell_vectors_A",
+        "cell_sites",
+        "repeat_cell",
+        "site_aliases",
+        "links"
+      ],
+      "source_functions": "src/sbq123/kmc/zacros/compat/surface_kmc/lattice.py:lattice, embeddings",
+      "class": "A",
+      "reason": "Physical vector lengths, basis, adjacency/symmetry and event placements have no common reviewed physical Fe(110) mapping for these 4H patches.",
+      "scientific_importance": "Required for transport, physical distance, directional counts and surface-specific lattice results.",
+      "controlled_alternative_and_assumptions": "Use one independent whole source p(4x4) patch per numeric lattice node; placeholder spacing and periodic links never affect unary events.",
+      "lost_applicability": "No physical site-to-site correlations, diffusion or Fe geometry; changing lattice size changes sample size.",
+      "required_action": "Derive actual 2D lattice from validated slab vectors and layer tagging. Enumerate labeled symmetry orbits and neighbor directions from coordinates.",
+      "blocks_formal_selected_physical_claim": true,
+      "blocks_exploratory_patch": false,
+      "approval": "existing project reviewer must bind the physical mapping/kinetics and the specific native execution request"
+    },
+    {
+      "id": "molecular_footprints",
+      "fields_or_rules": [
+        "species.site_occupancy",
+        "local_event.initial/final",
+        "local_event.site_ids",
+        "neighbors_zero_based"
+      ],
+      "source_functions": "src/sbq123/common/reaction_network/reaction_network/event_geometry.py:verify_event; src/sbq123/kmc/zacros/compat/surface_kmc/native.py:event_leg_orders,state_input",
+      "class": "A",
+      "reason": "Distinct site classes, vacancy identities, HCO vs COH binding legs and allowed joint footprints are not independently mapped from the endpoint files.",
+      "scientific_importance": "A physical dissociation/hydrogenation move must consume/release the correct sites without collisions or atom loss.",
+      "controlled_alternative_and_assumptions": "Aggregate the complete substrate patch and all its four hydrogen atoms into each state. Check 1/1/4 C/O/H, one label per patch in every recorded frame.",
+      "lost_applicability": "Cannot identify free physical Fe sites, distinguish actual multi-site motifs, or simulate diffuse encounters.",
+      "required_action": "Map validated IS/TS/FS coordinates and all spectators onto explicit labeled sites; audit the lateral cell and multi-dentate footprints.",
+      "blocks_formal_selected_physical_claim": true,
+      "blocks_exploratory_patch": false,
+      "approval": "existing project reviewer must bind the physical mapping/kinetics and the specific native execution request"
+    },
+    {
+      "id": "multiplicity",
+      "fields_or_rules": [
+        "local_event.patterns_per_reference_site",
+        "reference_sites_per_cell",
+        "coefficient_basis",
+        "surface_activity_convention"
+      ],
+      "source_functions": "src/sbq123/kmc/zacros/export.py:zacros; src/sbq123/kmc/zacros/compat/surface_kmc/native.py:mechanism",
+      "class": "A",
+      "reason": "Physical number of matching directional embeddings per reference site is unknown. Published on-slab barriers do not count that degeneracy.",
+      "scientific_importance": "Crucial for mapping between per-motif events and reference-site flux.",
+      "controlled_alternative_and_assumptions": "Exactly one unary transition per eligible patch per direction by definition; divide macroscopic counts by 16 primitive cells per patch.",
+      "lost_applicability": "Does not determine physical configuration multiplicity or relative entropy. Multiplying HCO paired rates probes the result's sensitivity.",
+      "required_action": "Enumerate physically distinct, symmetry-reduced local motifs and reverses. Specify the physical denominator and compare forward/reverse multiplicities.",
+      "blocks_formal_selected_physical_claim": true,
+      "blocks_exploratory_patch": false,
+      "approval": "existing project reviewer must bind the physical mapping/kinetics and the specific native execution request"
+    },
+    {
+      "id": "initial_occupancy",
+      "fields_or_rules": [
+        "seeds",
+        "repeat_cell",
+        "site_ids",
+        "entity leg order"
+      ],
+      "source_functions": "src/sbq123/kmc/zacros/compat/surface_kmc/native.py:state_input; workflow.py:_collect",
+      "class": "B",
+      "reason": "Paper fixes one CO and four H per p(4x4); translational/rotational distribution across a macroscopic surface and physical site registry are unverified.",
+      "scientific_importance": "Macroscopic coverage alone does not determine the available local motifs.",
+      "controlled_alternative_and_assumptions": "Initialize every patch in one CO+4H source configuration; verify seeded counts at u=0 for every trajectory. H/CO nominal .25/.0625 per primitive cell.",
+      "lost_applicability": "No random surface mixing or new coverage-dependent physical behavior.",
+      "required_action": "Use reviewed source-compatible geometry and a validated physical initial configuration, with alternatives for disordered coverage.",
+      "blocks_formal_selected_physical_claim": true,
+      "blocks_exploratory_patch": false,
+      "approval": "existing project reviewer must bind the physical mapping/kinetics and the specific native execution request"
+    },
+    {
+      "id": "lateral_interactions",
+      "fields_or_rules": [
+        "clusters",
+        "energetics_sha256",
+        "forward_proximity_factor",
+        "coverage_fractions"
+      ],
+      "source_functions": "src/sbq123/kmc/zacros/compat/surface_kmc/native.py:proximity_setting,energetics,mechanism; compat/surface_kmc/parameters.py:qualify_events",
+      "class": "B",
+      "reason": "Physical interaction energies versus neighbor environment unavailable. Fixed-coverage coefficients cannot be reused across evolving physical environments.",
+      "scientific_importance": "Necessary for claims about interaction-induced coverage trends, not for the independently prepared-patch question.",
+      "controlled_alternative_and_assumptions": "Declare independent patches and zero interpatch interaction. Retain local four H within published energetics. No invented physical eV stress coefficient.",
+      "lost_applicability": "No lateral response, spectator-exchange effects or extrapolation to a random interacting Fe surface.",
+      "required_action": "For interaction comparison add validated environment energy differences and local BEP/TS response. Optional for zero-interaction control.",
+      "blocks_formal_selected_physical_claim": false,
+      "blocks_exploratory_patch": false,
+      "approval": "existing project reviewer must bind the physical mapping/kinetics and the specific native execution request"
+    },
+    {
+      "id": "gas_feed",
+      "fields_or_rules": [
+        "n_gas_species",
+        "pressure_bar",
+        "gas_partial_pressure_orders"
+      ],
+      "source_functions": "src/sbq123/kmc/zacros/compat/surface_kmc/native.py:simulation,mechanism",
+      "class": "B",
+      "reason": "Closed initial ensemble has no gas events. External adsorption, gas pressure, standard-state equilibria and product removal were not supplied.",
+      "scientific_importance": "No gas species or pressure dependence is needed for this specified closed transient. Reactor steady-state turnover would require more evidence.",
+      "controlled_alternative_and_assumptions": "n_gas_species=0, pressure=0, no gas events, sealed atom inventory.",
+      "lost_applicability": "No feed response, methane, H2O formation, steady exchange or TOF.",
+      "required_action": "None for this closed model. Supply adsorption/desorption chemistry only for an open model.",
+      "blocks_formal_selected_physical_claim": false,
+      "blocks_exploratory_patch": false,
+      "approval": "this request explicitly authorizes the local reduced experiment; no physical evidence promotion"
+    },
+    {
+      "id": "clock_units",
+      "fields_or_rules": [
+        "max_time_s",
+        "pre_expon",
+        "activ_eng_eV",
+        "rate_kind"
+      ],
+      "source_functions": "src/sbq123/kmc/zacros/export.py:zacros; src/sbq123/kmc/zacros/compat/surface_kmc/native.py:mechanism,simulation",
+      "class": "C",
+      "reason": "Physical parameter exporter expects calibrated rate/time units; the study's common attempt frequency is unknown.",
+      "scientific_importance": "Scientific labels must distinguish reduced u from seconds. An apparent fixed-T input is an encoding, not a physical barrier.",
+      "controlled_alternative_and_assumptions": "Feed relative coefficient into the validated reduced numerical deck as event propensity per u at 600 K, activ_eng=0 solely for fixed-T encoding.",
+      "lost_applicability": "Native time fields carry reduced u only. No rate or barrier transfer to physical registry.",
+      "required_action": "Use an explicitly separate reduced-clock contract for general reuse; do not loosen the physical export.",
+      "blocks_formal_selected_physical_claim": true,
+      "blocks_exploratory_patch": false,
+      "approval": "existing project reviewer must bind the physical mapping/kinetics and the specific native execution request"
+    },
+    {
+      "id": "reporting_grid",
+      "fields_or_rules": [
+        "process_statistics on time",
+        "species_numbers on time",
+        "read_trajectory(event-one stream)"
+      ],
+      "source_functions": "src/sbq123/kmc/zacros/compat/surface_kmc/observations.py:read_trajectory; src/sbq123/common/workflow/surface_kmc/trajectory_statistics.py:process_samples,species_samples",
+      "class": "C",
+      "reason": "Native parser rejected integer literal 1 with code 1019. Native accepts a real literal. Existing full receipt reader requires consecutive event-one streams, whereas fixed-time outputs repeat or skip event indices.",
+      "scientific_importance": "At fixed time, nondecreasing event counts, matched clocks, monotone process counts and conservation still apply.",
+      "controlled_alternative_and_assumptions": "Real literal 1.00000000e+00; owning parsers per instant; verify full net stoichiometry, indices and exact clocks across grid. Preserve failed attempt with raw outputs.",
+      "lost_applicability": "Per-event molecule dwell times cannot be inferred from sparse snapshots. Counts give directional traffic despite no resolved HCO at many sample times.",
+      "required_action": "Regression: real time literal, legitimate repeated event index at increasing time, fail changed population without matching counter. Formal event-one contract is unchanged.",
+      "blocks_formal_selected_physical_claim": false,
+      "blocks_exploratory_patch": false,
+      "approval": "this request explicitly authorizes the local reduced experiment; no physical evidence promotion"
+    },
+    {
+      "id": "execution_authority",
+      "fields_or_rules": [
+        "state_sha256",
+        "ALLOWED_ACTIONS",
+        "approval.source",
+        "executable SHA",
+        "output limits"
+      ],
+      "source_functions": "src/sbq123/kmc/zacros/compat/surface_kmc/workflow.py:prepare,execute",
+      "class": "A",
+      "reason": "The physical workflow requires a plan-bound, separately attributed single-call decision and eligible physical dataset. The user explicitly authorizes the local exploratory numerical study.",
+      "scientific_importance": "Physical approval cannot be inferred from a preview or a raw solver exit.",
+      "controlled_alternative_and_assumptions": "Check original current request SHA, reviewed source and full baseline deck bytes, exact binary, bounded local one-thread execution with unique plan and immutable receipt per attempt.",
+      "lost_applicability": "These diagnostic receipts do not qualify the underlying Fe dataset, produce a project review signature, or authorize another action.",
+      "required_action": "For formal native execution satisfy physical qualification and return the owning engine's approved plan. VASP/HPC needs independent authority.",
+      "blocks_formal_selected_physical_claim": true,
+      "blocks_exploratory_patch": false,
+      "approval": "existing project reviewer must bind the physical mapping/kinetics and the specific native execution request"
+    },
+    {
+      "id": "global_eligibility_scope",
+      "fields_or_rules": [
+        "kinetic-dataset/1",
+        "export_eligible"
+      ],
+      "source_functions": "src/sbq123/common/kinetic_model/kinetic_parameters/export_contract.py:validate_export",
+      "class": "D",
+      "reason": "Interpreting rejection of the physical dataset as a ban on an explicitly authorized nonphysical reduced benchmark would be overbroad.",
+      "scientific_importance": "Maintaining the physical gate is scientifically justified; that requirement should be scoped to physical outputs.",
+      "controlled_alternative_and_assumptions": "Use independent numerical patch model qualification and detached artifact names/units, no changes to the project source or permission settings.",
+      "lost_applicability": "Results are exploratory and cannot be used for physical transient calibration.",
+      "required_action": "No global gate change. Future local reduced-mode API could test that unqualified physical exports still fail and that reduced results cannot enter physical lookup.",
+      "blocks_formal_selected_physical_claim": false,
+      "blocks_exploratory_patch": false,
+      "approval": "this request explicitly authorizes the local reduced experiment; no physical evidence promotion"
+    }
+  ]
+}
