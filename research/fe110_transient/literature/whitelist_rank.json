@@ -1,0 +1,261 @@
+{
+  "status": "PASS",
+  "query": "Ferromagnetic bcc Fe(110) elementary direct CO dissociation and hydrogen-assisted HCO or COH formation and cleavage, coverage-resolved forward and reverse barriers or rate constants with references",
+  "retrieved_at": "2026-12-02T04:31:26.823111+00:00",
+  "semantic_backend": "sentence-transformers:sentence-transformers/all-MiniLM-L6-v2",
+  "weights": {
+    "bm25": 0.45,
+    "semantic": 0.55
+  },
+  "whitelist_valid": true,
+  "production_ready": true,
+  "status_scope": "retrieval_ranking_only",
+  "scientific_acceptance": false,
+  "result_count": 5,
+  "results": [
+    {
+      "rank": 1,
+      "hybrid_score": 0.01639344262295082,
+      "bm25_score": 9.66743370023815,
+      "semantic_score": 0.5355597259870142,
+      "evidence_state": "IMPORTED",
+      "scientific_acceptance": false,
+      "record": {
+        "id": "catalysis-hub-fe211-co-dissociation-1284",
+        "source_id": "catalysis-hub",
+        "source_url": "https://api.catalysis-hub.org/graphql",
+        "source_access_verified": true,
+        "artifact_urls": [],
+        "title": "CO* dissociation to C* + O* on elemental Fe(211)",
+        "summary": "Catalysis-Hub reaction 1284 reports CO* -> C* + O* on elemental Fe(211). The record confirms a dissociated coadsorbed product class but exposes no usable site-labelled Fe(110) endpoint.",
+        "retrieved_at": "2026-07-14T00:43:26+08:00",
+        "data_types": [
+          "reaction_record",
+          "coadsorbed_product_class"
+        ],
+        "material": "elemental Fe",
+        "surface": "Fe(211)",
+        "adsorbates": [
+          "CO",
+          "C",
+          "O"
+        ],
+        "reaction": "CO* -> C* + O*",
+        "keywords": [
+          "iron",
+          "CO dissociation",
+          "C O coadsorption",
+          "dissociated endpoint"
+        ],
+        "license": null,
+        "access_notes": "Public GraphQL record id 1284; reaction energy is -0.83 eV in the source convention. Facet and unspecified model are incompatible with the current Fe45 Fe(110) branch; no energy or coordinates are transferred.",
+        "match_confidence": "low",
+        "reaction_id": 1284,
+        "reaction_energy_eV": -0.83,
+        "publication_doi": "10.1007/s10562-010-0477-y",
+        "transferability": "product chemistry only; not a structure or energy template"
+      }
+    },
+    {
+      "rank": 2,
+      "hybrid_score": 0.016129032258064516,
+      "bm25_score": 5.9605384831789365,
+      "semantic_score": 0.3883473008187544,
+      "evidence_state": "IMPORTED",
+      "scientific_acceptance": false,
+      "record": {
+        "id": "catalysis-hub-fe110-fe28-wang2021",
+        "source_id": "catalysis-hub",
+        "source_url": "https://api.catalysis-hub.org/graphql",
+        "source_access_verified": true,
+        "artifact_urls": [],
+        "title": "Catalysis-Hub Fe(110) Fe28 clean slab from WangAchieving2021",
+        "summary": "The periodic clean Fe(110) system has 28 Fe atoms arranged as seven geometric layers with four Fe atoms per layer. The database constraint fixes 12 atoms, corresponding to three layers. The in-plane cell is approximately 4.0468 by 5.7230 A. Associated reactions use Quantum ESPRESSO and BEEF-vdW.",
+        "retrieved_at": "2026-06-28T13:12:16+08:00",
+        "data_types": [
+          "catalysis_database_system",
+          "relaxed_surface_structure"
+        ],
+        "material": "bcc Fe",
+        "surface": "Fe(110)",
+        "adsorbates": [],
+        "reaction": "ammonia synthesis surface states",
+        "keywords": [
+          "Fe28",
+          "seven layers",
+          "four atoms per layer",
+          "Fe(110)",
+          "Catalysis-Hub",
+          "BEEF-vdW"
+        ],
+        "license": null,
+        "access_notes": "Retrieved from the public Catalysis-Hub GraphQL system uniqueId 62b69abc3d2db3f157d0547d4d64b41f; database record exposes cell, positions, constraints, publication, code, and functional.",
+        "match_confidence": "high",
+        "system_unique_id": "62b69abc3d2db3f157d0547d4d64b41f",
+        "publication_doi": "10.1073/pnas.2106527118",
+        "natoms": 28,
+        "layer_count": 7,
+        "atoms_per_layer": 4,
+        "fixed_atom_count": 12,
+        "fixed_layer_count": 3,
+        "cell_A": [
+          [
+            4.046758703547022,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            5.72298104220756,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            24.140276110641064
+          ]
+        ],
+        "dft_code": "Quantum ESPRESSO",
+        "dft_functional": "BEEF-vdW"
+      }
+    },
+    {
+      "rank": 3,
+      "hybrid_score": 0.015873015873015872,
+      "bm25_score": 4.176637721976122,
+      "semantic_score": 0.2954078704463133,
+      "evidence_state": "IMPORTED",
+      "scientific_acceptance": false,
+      "record": {
+        "id": "catalysis-hub-cu100-cco-bridge-452826",
+        "source_id": "catalysis-hub",
+        "source_url": "https://api.catalysis-hub.org/graphql",
+        "source_access_verified": true,
+        "artifact_urls": [],
+        "title": "Relaxed upright CCO* at bridge on Cu(100)",
+        "summary": "Catalysis-Hub reaction 452826 contains a relaxed Cu36C2O bridge structure. The CCO fragment remains upright and terminal-C-bound, with C-C 1.30321 A and C-O 1.17683 A.",
+        "retrieved_at": "2026-07-14T00:43:26+08:00",
+        "data_types": [
+          "reaction_record",
+          "relaxed_adsorption_structure"
+        ],
+        "material": "Cu36",
+        "surface": "Cu(100)",
+        "adsorbates": [
+          "CCO"
+        ],
+        "reaction": "CCO* formation",
+        "keywords": [
+          "CCO",
+          "C2O",
+          "ketenylidene",
+          "upright",
+          "terminal carbon",
+          "bridge"
+        ],
+        "license": null,
+        "access_notes": "Public GraphQL reaction id 452826 and system uniqueId 7e08464725a773513f6db643a39ce9dd. Cu(100) is not energy- or site-equivalent to Fe(110); only the repeated upright connectivity is considered.",
+        "match_confidence": "low",
+        "reaction_id": 452826,
+        "system_unique_id": "7e08464725a773513f6db643a39ce9dd",
+        "publication_doi": "10.1021/acs.jpcc.3c02953",
+        "site_label": "bridge",
+        "cc_distance_A": 1.3032063473,
+        "co_distance_A": 1.1768266609,
+        "transferability": "connectivity and orientation only"
+      }
+    },
+    {
+      "rank": 4,
+      "hybrid_score": 0.015492788461538464,
+      "bm25_score": 4.176637721976122,
+      "semantic_score": 0.24926828362304393,
+      "evidence_state": "IMPORTED",
+      "scientific_acceptance": false,
+      "record": {
+        "id": "catalysis-hub-cu100-cco-atop-452825",
+        "source_id": "catalysis-hub",
+        "source_url": "https://api.catalysis-hub.org/graphql",
+        "source_access_verified": true,
+        "artifact_urls": [],
+        "title": "Relaxed upright CCO* at atop on Cu(100)",
+        "summary": "Catalysis-Hub reaction 452825 contains a relaxed Cu36C2O atop structure. The CCO fragment remains upright and terminal-C-bound, with C-C 1.29317 A and C-O 1.18434 A.",
+        "retrieved_at": "2026-07-14T00:43:26+08:00",
+        "data_types": [
+          "reaction_record",
+          "relaxed_adsorption_structure"
+        ],
+        "material": "Cu36",
+        "surface": "Cu(100)",
+        "adsorbates": [
+          "CCO"
+        ],
+        "reaction": "CCO* formation",
+        "keywords": [
+          "CCO",
+          "C2O",
+          "ketenylidene",
+          "upright",
+          "terminal carbon",
+          "atop"
+        ],
+        "license": null,
+        "access_notes": "Public GraphQL reaction id 452825 and system uniqueId d31190945231c0ed860fb00eb1782769. Cu(100) is not energy- or site-equivalent to Fe(110); only the repeated upright connectivity is considered.",
+        "match_confidence": "low",
+        "reaction_id": 452825,
+        "system_unique_id": "d31190945231c0ed860fb00eb1782769",
+        "publication_doi": "10.1021/acs.jpcc.3c02953",
+        "site_label": "atop",
+        "cc_distance_A": 1.293166973,
+        "co_distance_A": 1.1843393704,
+        "transferability": "connectivity and orientation only"
+      }
+    },
+    {
+      "rank": 5,
+      "hybrid_score": 0.01541193181818182,
+      "bm25_score": 3.28604425076184,
+      "semantic_score": 0.2680977931713047,
+      "evidence_state": "IMPORTED",
+      "scientific_acceptance": false,
+      "record": {
+        "id": "catalysis-hub-cu100-cco-hollow-452823",
+        "source_id": "catalysis-hub",
+        "source_url": "https://api.catalysis-hub.org/graphql",
+        "source_access_verified": true,
+        "artifact_urls": [],
+        "title": "Relaxed upright CCO* at fourfold hollow on Cu(100)",
+        "summary": "Catalysis-Hub reaction 452823 contains a relaxed Cu36C2O structure labelled fourfold hollow. The adsorbate is an upright terminal-C-bound C-C-O chain with C-C 1.31825 A and C-O 1.17053 A.",
+        "retrieved_at": "2026-07-14T00:43:26+08:00",
+        "data_types": [
+          "reaction_record",
+          "relaxed_adsorption_structure"
+        ],
+        "material": "Cu36",
+        "surface": "Cu(100)",
+        "adsorbates": [
+          "CCO"
+        ],
+        "reaction": "CCO* formation",
+        "keywords": [
+          "CCO",
+          "C2O",
+          "ketenylidene",
+          "upright",
+          "terminal carbon",
+          "hollow"
+        ],
+        "license": null,
+        "access_notes": "Public GraphQL reaction id 452823 and system uniqueId 26be7607eb9d523f033d61a7a9a753d4. Cu(100) is not energy- or site-equivalent to Fe(110); only the intact upright connectivity and bond-length scale are used.",
+        "match_confidence": "medium",
+        "reaction_id": 452823,
+        "system_unique_id": "26be7607eb9d523f033d61a7a9a753d4",
+        "publication_doi": "10.1021/acs.jpcc.3c02953",
+        "site_label": "4foldhollow",
+        "cc_distance_A": 1.3182481175,
+        "co_distance_A": 1.1705278265,
+        "transferability": "connectivity and orientation only"
+      }
+    }
+  ]
+}

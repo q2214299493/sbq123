@@ -1,0 +1,194 @@
+{
+  "format": "catkinas-network-mapping/1",
+  "project_id": "fe110-literature-transient",
+  "network_version": "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda",
+  "status": "blocked",
+  "execution_authorized": false,
+  "native_execution_eligibility": "blocked",
+  "capability_evidence": {
+    "receipt": "reports/multiphase/phase3_0/benchmark_manifest.json",
+    "receipt_sha256": "0773bdbbf0d3a2f7b8907ed271fdc1f0f725150c5e8c16ae77d10c37d389822d",
+    "input_sha256": "b793e6f37f2262e4a006f912d18950c17581ccc014aa9779008741a4e31890f8",
+    "distribution": "20261106",
+    "reported_version": "20230524"
+  },
+  "issues": [
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "A",
+      "reason": "Endpoint structure reference missing"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "A",
+      "reason": "Missing species structure association"
+    },
+    {
+      "status": "unverified",
+      "entity": "reaction",
+      "id": "A",
+      "reason": "No matching reversible native equation in the accepted cycle"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "B1",
+      "reason": "Endpoint structure reference missing"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "B1",
+      "reason": "Missing species structure association"
+    },
+    {
+      "status": "unverified",
+      "entity": "reaction",
+      "id": "B1",
+      "reason": "No matching reversible native equation in the accepted cycle"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "B2",
+      "reason": "Endpoint structure reference missing"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "B2",
+      "reason": "Missing species structure association"
+    },
+    {
+      "status": "unverified",
+      "entity": "reaction",
+      "id": "B2",
+      "reason": "No matching reversible native equation in the accepted cycle"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "C1",
+      "reason": "Endpoint structure reference missing"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "C1",
+      "reason": "Missing species structure association"
+    },
+    {
+      "status": "unverified",
+      "entity": "reaction",
+      "id": "C1",
+      "reason": "No matching reversible native equation in the accepted cycle"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "C2",
+      "reason": "Endpoint structure reference missing"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "C2",
+      "reason": "Missing species structure association"
+    },
+    {
+      "status": "unverified",
+      "entity": "reaction",
+      "id": "C2",
+      "reason": "No matching reversible native equation in the accepted cycle"
+    },
+    {
+      "status": "unverified",
+      "entity": "network",
+      "id": "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda",
+      "reason": "No verified closed turnover with these connected molecular and vacancy roles"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "A",
+      "reason": "Missing kinetic parameter binding"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "B1",
+      "reason": "Missing kinetic parameter binding"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "B2",
+      "reason": "Missing kinetic parameter binding"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "C1",
+      "reason": "Missing kinetic parameter binding"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "C2",
+      "reason": "Missing kinetic parameter binding"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "A",
+      "reason": "['Endpoint structure reference missing', 'Missing species structure association', 'Missing compatible free energies', 'Missing kinetic parameters or rate law', 'Kinetic parameter set with units, standard states, validity range and sources missing', 'Rate law, scoped parameter review and applicability not supplied']"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "B1",
+      "reason": "['Endpoint structure reference missing', 'Missing species structure association', 'Missing compatible free energies', 'Missing kinetic parameters or rate law', 'Kinetic parameter set with units, standard states, validity range and sources missing', 'Rate law, scoped parameter review and applicability not supplied']"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "B2",
+      "reason": "['Endpoint structure reference missing', 'Missing species structure association', 'Missing compatible free energies', 'Missing kinetic parameters or rate law', 'Kinetic parameter set with units, standard states, validity range and sources missing', 'Rate law, scoped parameter review and applicability not supplied']"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "C1",
+      "reason": "['Endpoint structure reference missing', 'Missing species structure association', 'Missing compatible free energies', 'Missing kinetic parameters or rate law', 'Kinetic parameter set with units, standard states, validity range and sources missing', 'Rate law, scoped parameter review and applicability not supplied']"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "reaction",
+      "id": "C2",
+      "reason": "['Endpoint structure reference missing', 'Missing species structure association', 'Missing compatible free energies', 'Missing kinetic parameters or rate law', 'Kinetic parameter set with units, standard states, validity range and sources missing', 'Rate law, scoped parameter review and applicability not supplied']"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "network",
+      "id": "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda",
+      "reason": "Operating conditions and native configuration required"
+    },
+    {
+      "status": "missing_evidence",
+      "entity": "normalization",
+      "id": "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda",
+      "reason": "Missing verified reference-site-pair normalization"
+    }
+  ],
+  "native_input_hashes": {},
+  "equation_forms": {
+    "A": [],
+    "B1": [],
+    "B2": [],
+    "C1": [],
+    "C2": []
+  },
+  "dataset_version": "15be40bec83c836dd4b4b8038b9ef51f427ce976c85525e93cf646313d629046"
+}

@@ -1,0 +1,66 @@
+{
+  "temperature_K": 600,
+  "yin_first_cleavage": {
+    "A": 0.9107957549577751,
+    "B": 0.08920424504211924,
+    "C": 1.0567939162480944e-13
+  },
+  "relative_HCO_prefactor_at_equal_A_B_first_cleavage": 10.210228835272671,
+  "yin_max_abs_probability_residual": 3.1086244689504383e-15,
+  "yin_direct_range_single_TS_changes": [
+    0.7951653265202225,
+    0.9640991517878064
+  ],
+  "gong_sample_max_abs_deviation_SE": 1.4770623215590786,
+  "gong_selected": [
+    {
+      "t_s": 0.05,
+      "tile_fraction": 1,
+      "theta_CO": 0.04377953876470327,
+      "theta_H": 0.12499985999842049,
+      "theta_HCO": 8.447434201063969e-10,
+      "theta_CH": 1.3915683607854168e-07,
+      "theta_C": 0.018720321233717224,
+      "theta_O": 0.018720460390553303,
+      "theta_effective_vacancy": 0.7937796796110261,
+      "J_B1_forward_per_cell_s": 0.3117103160046873,
+      "J_B2_forward_per_cell_s": 0.31171032201926047,
+      "J_dehydrogenation_forward_per_cell_s": 0.31171131281593334
+    },
+    {
+      "t_s": 0.2,
+      "tile_fraction": 1,
+      "theta_CO": 0.015046818247867301,
+      "theta_H": 0.1249999518821262,
+      "theta_HCO": 2.903342764010711e-10,
+      "theta_CH": 4.7827539519677065e-08,
+      "theta_C": 0.047453133634258904,
+      "theta_O": 0.04745318146179842,
+      "theta_effective_vacancy": 0.7650468666560754,
+      "J_B1_forward_per_cell_s": 0.10713334592481519,
+      "J_B2_forward_per_cell_s": 0.10713334799199524,
+      "J_dehydrogenation_forward_per_cell_s": 0.10713368852407662
+    },
+    {
+      "t_s": 1.0,
+      "tile_fraction": 1,
+      "theta_CO": 5.054792194525696e-05,
+      "theta_H": 0.12499999983835397,
+      "theta_HCO": 9.753420357578994e-13,
+      "theta_CH": 1.6067069427232507e-10,
+      "theta_C": 0.06244945191640871,
+      "theta_O": 0.0624494520770794,
+      "theta_effective_vacancy": 0.7500505480845666,
+      "J_B1_forward_per_cell_s": 0.00035990120425022956,
+      "J_B2_forward_per_cell_s": 0.0003599012111946649,
+      "J_dehydrogenation_forward_per_cell_s": 0.00035990235517000815
+    }
+  ],
+  "scope": "Independent-complex reference models; elapsed physical seconds apply to Gong forward path only. No native outputs.",
+  "python": "3.13.9",
+  "numpy": "2.3.5",
+  "scipy": "1.16.3",
+  "matplotlib": "3.10.6",
+  "seed_generator": "NumPy SeedSequence spawn and PCG64",
+  "model_sha256": "b71b2c0e9a50bab8832d4769b192758e2699fa9d0b406f18fff3cc805f76048f"
+}

@@ -1,0 +1,9 @@
+# Preserve original bytes of source-bound case files and Windows tool receipts.
+director/case.json -text !eol
+kinetics/gates/*.json -text !eol
+kinetics/observables/summary.json -text !eol
+literature/whitelist_rank.json -text !eol
+native_preview/readback.json -text !eol
+SHA256SUMS text eol=lf
+native_preview/catkinas/*.m text eol=lf
+native_preview/zacros/*.dat text eol=lf

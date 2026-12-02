@@ -1,0 +1,104 @@
+{
+  "temperature_K": 600,
+  "normalization": "16 primitive (1x1) surface cells per independent p(4x4) tile; one CO in each eligible tile; no intertile exchanges. Fraction of occupied tiles is an explicit prepatterning control, not random mixing or a coverage dependence of any barrier.",
+  "eligible_tile_fractions": [
+    0.25,
+    0.5,
+    1
+  ],
+  "yin": {
+    "doi": "10.1016/j.jcat.2019.03.007",
+    "location": "Supporting Information Fig. S4, p. S18, unpromoted Fe(110)",
+    "source_sha256": "d92d66a21e3725485c6406f6728535a9a3332e8421299c6e97a74ae7afedbf83",
+    "initial_H_per_CO": 4,
+    "state_eV": {
+      "CO+4H": -5,
+      "C+O+4H": -5.67,
+      "HCO+3H": -4.04,
+      "CH+O+3H": -5.12,
+      "COH+3H": -4.1,
+      "C+OH+3H": -5.06
+    },
+    "edges": [
+      [
+        "A",
+        "CO+4H",
+        "C+O+4H",
+        "TS1",
+        -3.53
+      ],
+      [
+        "B1",
+        "CO+4H",
+        "HCO+3H",
+        "TS6",
+        -3.72
+      ],
+      [
+        "B2",
+        "HCO+3H",
+        "CH+O+3H",
+        "TS7",
+        -3.41
+      ],
+      [
+        "C1",
+        "CO+4H",
+        "COH+3H",
+        "TS8",
+        -1.99
+      ],
+      [
+        "C2",
+        "COH+3H",
+        "C+OH+3H",
+        "TS9",
+        -2.87
+      ]
+    ],
+    "model": "Reversible single-complex chain, equal unknown attempt frequencies and path multiplicity one for every edge. Use reported energies only as Boltzmann weights, no entropy/Gibbs assignment. u=t*nu*exp(-1.28eV/kBT) dimensionless; common nu is unspecified.",
+    "sensitivity_TS_shift_eV": [
+      -0.05,
+      0.05
+    ],
+    "uncertainty": "Scenario increments, not measured errors or a posterior.",
+    "HCO_prefactor_pair_multipliers": [
+      0.1,
+      1,
+      10,
+      20
+    ]
+  },
+  "gong": {
+    "doi": "10.3390/catal10050527",
+    "location": "Table 3, CO/H2 gas, pristine Fe(110), 600 K, three successive rows",
+    "source_sha256": "3bd13fec9009466a0a1b4a9aefcbfc29280685516cff35e2d3d0b22309514b80",
+    "initial_H_per_CO": 2,
+    "states": [
+      "CO+2H",
+      "HCO+H",
+      "CH+O+H",
+      "C+O+2H"
+    ],
+    "forward_s_inv": [
+      7.12,
+      369000000,
+      2240000
+    ],
+    "model": "Forward-only progression along the reported CHO sequence with the last state absorbing. Omits recrossing, direct and COH hazards; physical seconds per prepared literature complex only. No physical reverse rate assigned.",
+    "trajectory_seed_root": 592713,
+    "domain_counts": [
+      64,
+      256,
+      1024,
+      4096
+    ],
+    "seeds_per_size": 16,
+    "window_s": [
+      0.05,
+      0.2,
+      1
+    ],
+    "observable": "C* is atomic carbon, O* atomic oxygen; CH* contains carbon but contributes zero C*."
+  }
+}

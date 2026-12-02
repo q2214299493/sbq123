@@ -1,0 +1,601 @@
+{
+  "dataset_version": "15be40bec83c836dd4b4b8038b9ef51f427ce976c85525e93cf646313d629046",
+  "format": "kinetic-dataset/1",
+  "network_version": "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda",
+  "project_id": "fe110-literature-transient",
+  "catalog": {
+    "projects": [
+      {
+        "project_id": "fe110-literature-transient"
+      }
+    ],
+    "materials": [
+      {
+        "project_id": "fe110-literature-transient",
+        "material_id": "Fe"
+      }
+    ],
+    "phases": [
+      {
+        "material_id": "Fe",
+        "phase_id": "alpha-Fe"
+      }
+    ],
+    "surfaces": [
+      {
+        "surface_id": "Fe110",
+        "phase_id": "alpha-Fe",
+        "miller_indices": [
+          1,
+          1,
+          0
+        ]
+      }
+    ],
+    "sites": [
+      {
+        "site_id": "effective-slot",
+        "surface_id": "Fe110",
+        "site_type": "effective"
+      }
+    ],
+    "interfaces": []
+  },
+  "species": [
+    {
+      "species_id": "CO",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "C": 1,
+        "O": 1
+      },
+      "configuration_id": "CO",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "C",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "C": 1
+      },
+      "configuration_id": "C",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "O",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "O": 1
+      },
+      "configuration_id": "O",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "H",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "H": 1
+      },
+      "configuration_id": "H",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "HCO",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "H": 1,
+        "C": 1,
+        "O": 1
+      },
+      "configuration_id": "HCO",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "COH",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "C": 1,
+        "O": 1,
+        "H": 1
+      },
+      "configuration_id": "COH",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "CH",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "C": 1,
+        "H": 1
+      },
+      "configuration_id": "CH",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "OH",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "O": 1,
+        "H": 1
+      },
+      "configuration_id": "OH",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    }
+  ],
+  "source_artifacts": [
+    {
+      "role": "definition",
+      "file": "network-definition.json",
+      "sha256": "e2998a42a62745453c21273b5cce8501ffc473a56ebdf8aabd6f3e1eec89835e"
+    },
+    {
+      "role": "literature_profile",
+      "file": "director/yin_profile.json",
+      "sha256": "76487d1e1a014df629430ffb795fbc5bccc4b42517b03a5309c76739949744fe"
+    }
+  ],
+  "reactions": [
+    {
+      "reaction_id": "A",
+      "network_level": "DRAFT",
+      "direction": {
+        "status": "reversible",
+        "forward": {
+          "reactants": {
+            "CO": 1
+          },
+          "products": {
+            "C": 1,
+            "O": 1
+          },
+          "sites_consumed": {
+            "effective-slot": 1
+          },
+          "sites_released": {}
+        },
+        "reverse": {
+          "reactants": {
+            "C": 1,
+            "O": 1
+          },
+          "products": {
+            "CO": 1
+          },
+          "sites_consumed": {},
+          "sites_released": {
+            "effective-slot": 1
+          }
+        }
+      },
+      "site_balance": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "energies": {
+        "electronic_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "gibbs_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "temperature_k": null,
+        "standard_state": null,
+        "thermal_basis": null
+      },
+      "ts_local_zpe_ev": null,
+      "parameter_set": null,
+      "model": null,
+      "rates": {
+        "forward": null,
+        "reverse": null
+      },
+      "equilibrium": null,
+      "local_event_missing": [
+        "Local event pattern, neighbor graph and occurrence normalization"
+      ],
+      "scientifically_validated": false,
+      "export_eligible": false,
+      "missing": [
+        "Endpoint structure reference missing",
+        "Missing species structure association",
+        "Missing compatible free energies",
+        "Missing kinetic parameters or rate law",
+        "Kinetic parameter set with units, standard states, validity range and sources missing",
+        "Rate law, scoped parameter review and applicability not supplied"
+      ]
+    },
+    {
+      "reaction_id": "B1",
+      "network_level": "DRAFT",
+      "direction": {
+        "status": "reversible",
+        "forward": {
+          "reactants": {
+            "CO": 1,
+            "H": 1
+          },
+          "products": {
+            "HCO": 1
+          },
+          "sites_consumed": {},
+          "sites_released": {
+            "effective-slot": 1
+          }
+        },
+        "reverse": {
+          "reactants": {
+            "HCO": 1
+          },
+          "products": {
+            "CO": 1,
+            "H": 1
+          },
+          "sites_consumed": {
+            "effective-slot": 1
+          },
+          "sites_released": {}
+        }
+      },
+      "site_balance": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "energies": {
+        "electronic_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "gibbs_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "temperature_k": null,
+        "standard_state": null,
+        "thermal_basis": null
+      },
+      "ts_local_zpe_ev": null,
+      "parameter_set": null,
+      "model": null,
+      "rates": {
+        "forward": null,
+        "reverse": null
+      },
+      "equilibrium": null,
+      "local_event_missing": [
+        "Local event pattern, neighbor graph and occurrence normalization"
+      ],
+      "scientifically_validated": false,
+      "export_eligible": false,
+      "missing": [
+        "Endpoint structure reference missing",
+        "Missing species structure association",
+        "Missing compatible free energies",
+        "Missing kinetic parameters or rate law",
+        "Kinetic parameter set with units, standard states, validity range and sources missing",
+        "Rate law, scoped parameter review and applicability not supplied"
+      ]
+    },
+    {
+      "reaction_id": "B2",
+      "network_level": "DRAFT",
+      "direction": {
+        "status": "reversible",
+        "forward": {
+          "reactants": {
+            "HCO": 1
+          },
+          "products": {
+            "CH": 1,
+            "O": 1
+          },
+          "sites_consumed": {
+            "effective-slot": 1
+          },
+          "sites_released": {}
+        },
+        "reverse": {
+          "reactants": {
+            "CH": 1,
+            "O": 1
+          },
+          "products": {
+            "HCO": 1
+          },
+          "sites_consumed": {},
+          "sites_released": {
+            "effective-slot": 1
+          }
+        }
+      },
+      "site_balance": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "energies": {
+        "electronic_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "gibbs_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "temperature_k": null,
+        "standard_state": null,
+        "thermal_basis": null
+      },
+      "ts_local_zpe_ev": null,
+      "parameter_set": null,
+      "model": null,
+      "rates": {
+        "forward": null,
+        "reverse": null
+      },
+      "equilibrium": null,
+      "local_event_missing": [
+        "Local event pattern, neighbor graph and occurrence normalization"
+      ],
+      "scientifically_validated": false,
+      "export_eligible": false,
+      "missing": [
+        "Endpoint structure reference missing",
+        "Missing species structure association",
+        "Missing compatible free energies",
+        "Missing kinetic parameters or rate law",
+        "Kinetic parameter set with units, standard states, validity range and sources missing",
+        "Rate law, scoped parameter review and applicability not supplied"
+      ]
+    },
+    {
+      "reaction_id": "C1",
+      "network_level": "DRAFT",
+      "direction": {
+        "status": "reversible",
+        "forward": {
+          "reactants": {
+            "CO": 1,
+            "H": 1
+          },
+          "products": {
+            "COH": 1
+          },
+          "sites_consumed": {},
+          "sites_released": {
+            "effective-slot": 1
+          }
+        },
+        "reverse": {
+          "reactants": {
+            "COH": 1
+          },
+          "products": {
+            "CO": 1,
+            "H": 1
+          },
+          "sites_consumed": {
+            "effective-slot": 1
+          },
+          "sites_released": {}
+        }
+      },
+      "site_balance": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "energies": {
+        "electronic_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "gibbs_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "temperature_k": null,
+        "standard_state": null,
+        "thermal_basis": null
+      },
+      "ts_local_zpe_ev": null,
+      "parameter_set": null,
+      "model": null,
+      "rates": {
+        "forward": null,
+        "reverse": null
+      },
+      "equilibrium": null,
+      "local_event_missing": [
+        "Local event pattern, neighbor graph and occurrence normalization"
+      ],
+      "scientifically_validated": false,
+      "export_eligible": false,
+      "missing": [
+        "Endpoint structure reference missing",
+        "Missing species structure association",
+        "Missing compatible free energies",
+        "Missing kinetic parameters or rate law",
+        "Kinetic parameter set with units, standard states, validity range and sources missing",
+        "Rate law, scoped parameter review and applicability not supplied"
+      ]
+    },
+    {
+      "reaction_id": "C2",
+      "network_level": "DRAFT",
+      "direction": {
+        "status": "reversible",
+        "forward": {
+          "reactants": {
+            "COH": 1
+          },
+          "products": {
+            "C": 1,
+            "OH": 1
+          },
+          "sites_consumed": {
+            "effective-slot": 1
+          },
+          "sites_released": {}
+        },
+        "reverse": {
+          "reactants": {
+            "C": 1,
+            "OH": 1
+          },
+          "products": {
+            "COH": 1
+          },
+          "sites_consumed": {},
+          "sites_released": {
+            "effective-slot": 1
+          }
+        }
+      },
+      "site_balance": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "energies": {
+        "electronic_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "gibbs_ev": {
+          "forward": null,
+          "reverse": null,
+          "reaction": null
+        },
+        "temperature_k": null,
+        "standard_state": null,
+        "thermal_basis": null
+      },
+      "ts_local_zpe_ev": null,
+      "parameter_set": null,
+      "model": null,
+      "rates": {
+        "forward": null,
+        "reverse": null
+      },
+      "equilibrium": null,
+      "local_event_missing": [
+        "Local event pattern, neighbor graph and occurrence normalization"
+      ],
+      "scientifically_validated": false,
+      "export_eligible": false,
+      "missing": [
+        "Endpoint structure reference missing",
+        "Missing species structure association",
+        "Missing compatible free energies",
+        "Missing kinetic parameters or rate law",
+        "Kinetic parameter set with units, standard states, validity range and sources missing",
+        "Rate law, scoped parameter review and applicability not supplied"
+      ]
+    }
+  ],
+  "export_eligible": false,
+  "execution_authorized": false
+}

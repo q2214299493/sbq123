@@ -1,0 +1,619 @@
+{
+  "schema_version": 1,
+  "evidence_scope": "Independent literature evidence. Values are text to preserve source precision. Null = not recovered. The observed P/T or energy type of one paper must not be inherited by any other paper. No literature DFT input promoted to local Registry.",
+  "whitelist": {
+    "inventory": [
+      {
+        "relative_to_work": "modules/catalysis_data_retrieval/outputs/20260628_alpha_fe_bulk_kmesh/records.jsonl",
+        "sha256": "a4882cfd750cf6652c800873092d90512b7ad38e537cda90a4e39a39f9599682"
+      },
+      {
+        "relative_to_work": "modules/catalysis_data_retrieval/outputs/20260628_fe110_database_layers/records.jsonl",
+        "sha256": "b0dbd394c1f473672bfc8dcdbb94b68eeea121187880fb7af7b29e2075fd2c31"
+      },
+      {
+        "relative_to_work": "modules/catalysis_data_retrieval/outputs/20260629_h2o_gas/records.jsonl",
+        "sha256": "45bb6433dacada96718a3ff7e862576dc83fb2c27c936059fda4144f7113bd51"
+      },
+      {
+        "relative_to_work": "modules/catalysis_data_retrieval/outputs/20260714_fe110_c2_coads/records.jsonl",
+        "sha256": "f9695b7d6f9e61671331914096de313a163ba52b5c3f558e1b07ba289ad8b946"
+      }
+    ],
+    "whitelist_sha256": "6dc6b0798c33d4801ccaba2d455b0398d3e243bef55d82feb75c5742114cd4f6",
+    "unique_valid_record_count": 11,
+    "aggregate_input_sha256": "5c32cf9cdd47042e1420c7b14597fa80051a3528aea120a2039d01ec0f600deb",
+    "aggregate_replay": "Concatenate local input files in lexical order of their paths, deduplicate keeping the first raw JSON line by id, separate lines with LF and append one LF. Use the retrieval module validate_cli then cli with --query from whitelist_rank.json and its recorded model.",
+    "hybrid_result": "whitelist_rank.json",
+    "ranking_sha256": "7d52e8f6fd5383f4db41a1601cb4953746bd5e25258df733e30cdfd36ca20162",
+    "usable_reaction_parameter_rows": 0,
+    "review": "NO_WHITELIST_MATCH in the local validated corpus for Fe(110) A/B/C energetics. Highest-ranked reaction belongs to Fe(211). A clean Fe(110) slab lacks reaction energetics. Other candidates belong to Cu, bulk Fe or gas H2O. No retrieved coordinates were used.",
+    "live_probe": {
+      "endpoint": "https://api.catalysis-hub.org/graphql",
+      "query": "{reactions(first:10,chemicalComposition:\"Fe\",facet:\"110\",reactants:\"COstar\"){totalCount edges{node{id reactants products activationEnergy reactionEnergy}}}}",
+      "GET_status": 404,
+      "POST_status": 405,
+      "interpretation": "No current service-wide absence claim."
+    },
+    "published_literature_scope": "The owner explicitly requested original published kinetic parameters. These remain in an independent literature namespace. No local scientific records or structure inputs are promoted."
+  },
+  "sources": {
+    "gong_2020": {
+      "doi": "10.3390/catal10050527",
+      "title": "A DFT Insight into the Tuning Effect of Potassium Promoter on the Formation of Carbon Atoms via Carburization Gases Dissociation on Iron-Based Catalysts",
+      "publisher": "https://doi.org/10.3390/catal10050527",
+      "phase_and_facet": "unpromoted bcc Fe(110); only this column",
+      "computational_conditions": {
+        "cell": "p(4x4); 64 Fe in four layers; bottom 16 fixed",
+        "method": "spin-polarized PAW/PBE, VASP, 400 eV, 3x3x1, Methfessel–Paxton 0.2 eV, CI-NEB and frequency check",
+        "magnetization": "spin polarization reported; site-resolved magnetic moments / branch initialization not supplied here",
+        "coverage": "one CO and two adsorbed H in the p(4x4) cell, including spectator hydrogen. With top-layer Fe as denominator the inferred initial theta_CO is 1/16, theta_H is 2/16."
+      },
+      "source_artifacts": [
+        "gong_paper",
+        "gong_si"
+      ],
+      "temperature_applicability": "Table 3 rates apply at 600 K. Figure S5 profiles are energies.",
+      "pressure_applicability": "closed surface events; no pressure factor",
+      "classification": "directly applicable to Fe(110) within the stated source model",
+      "limitations": "Site fractions, reverse vibrational prefactors, uncertainties and many-body lateral interactions are not determined by these profiles. Endpoint geometries after direct reaction and CH dehydrogenation are distinct basins."
+    },
+    "jiang_2004": {
+      "doi": "10.1016/j.susc.2004.07.035",
+      "title": "Adsorption and dissociation of CO on Fe(110) from first principles",
+      "publisher": "https://doi.org/10.1016/j.susc.2004.07.035",
+      "phase_and_facet": "bcc Fe(110)",
+      "computational_conditions": {
+        "method": "spin-polarized periodic DFT, PBE here, 400 eV; seven-layer slab with top three layers mobile",
+        "coverage": "0.25 ML CO with no hydrogen; on-top reactant"
+      },
+      "source_artifacts": [
+        "jiang_paper"
+      ],
+      "temperature_applicability": "potential-energy profile",
+      "pressure_applicability": "no gas partial pressure for the elementary surface step",
+      "classification": "conditionally transferable",
+      "limitations": "C embeds ca. 0.28 Å below the surface. The resulting reaction energy and barrier are tied to this product basin and reference."
+    },
+    "wang_2014": {
+      "doi": "10.1021/cs500287r",
+      "title": "Coverage-Dependent CO Adsorption and Dissociation Mechanisms on Iron Surfaces from DFT Computations",
+      "publisher": "https://doi.org/10.1021/cs500287r",
+      "phase_and_facet": "bcc Fe(110); only Table 2",
+      "computational_conditions": {
+        "method": "spin-polarized VASP PBE/PAW, 400 eV, 0.2 eV smearing, 3x3x1. p(3x4); three layers, top layer relaxed. NEB. Main text uses no ZPE.",
+        "coverage": "1–5 CO / 12 surface Fe, no initial H. First scission selected at each coverage."
+      },
+      "source_artifacts": [
+        "wang_paper",
+        "wang_si"
+      ],
+      "temperature_applicability": "electronic energies; supplementary single-CO ZPE comparison given separately",
+      "pressure_applicability": "closed H-free surface step",
+      "classification": "conditionally transferable",
+      "limitations": "Coverage dependence is configuration-specific. CO-only energetic data do not establish the mixed H/CO dependence."
+    },
+    "li_2019": {
+      "doi": "10.1016/j.susc.2019.121456",
+      "title": "Mechanistic insight into CO activation, methanation and C-C bond formation from coverage dependent CO hydrogenation on Fe(110)",
+      "publisher": "https://doi.org/10.1016/j.susc.2019.121456",
+      "phase_and_facet": "metallic Fe(110)",
+      "computational_conditions": {
+        "method": "periodic VASP PAW PBE. p(2x2) at 0.25 ML. H arrangement and substrate magnetization not recovered for every row.",
+        "coverage": "reported CO ML, listed per row"
+      },
+      "source_artifacts": [
+        "li_metadata"
+      ],
+      "temperature_applicability": "DFT activation / reaction energies",
+      "pressure_applicability": "no gas pressure normalization for the extracted surface step",
+      "classification": "conditionally transferable",
+      "limitations": "Values from original publisher-indexed Results and discussion, Table 1/Fig 1. Full table and SI numerical page not locally recoverable (publisher 403, content API 429); no full-text hash claimed. H and spectator conditions not verified across coverages; do not fit a transferable rate law to these points.",
+      "publisher_preview": "https://www.sciencedirect.com/science/article/pii/S0039602819302651"
+    },
+    "amaya_2020": {
+      "doi": "10.1016/j.molstruc.2019.127188",
+      "title": "Direct versus hydrogen-assisted dissociation of CO on iron surfaces: Kinetic Monte Carlo and microkinetic modeling",
+      "publisher": "https://doi.org/10.1016/j.molstruc.2019.127188",
+      "phase_and_facet": "Fe(100)",
+      "computational_conditions": {
+        "method": "mean-field MKM and lattice KMC; publisher reaction list 1–7 describes direct CO cleavage and HCO/COH routes"
+      },
+      "source_artifacts": [
+        "amaya_metadata"
+      ],
+      "temperature_applicability": "paper studies T-dependent mechanisms",
+      "pressure_applicability": "source boundary conditions differ",
+      "classification": "mechanistic reference only",
+      "limitations": "Different facet, affinities and boundary conditions. Use the reaction topology as a comparison and independently balance vacancies. Original publisher preview and institutional abstract; full institutional attachment restricted.",
+      "publisher_preview": "https://www.sciencedirect.com/science/article/abs/pii/S0022286019312979",
+      "institutional_record": "https://ri.conicet.gov.ar/items/e8e4a10c-db27-4889-a04a-4c34391dcc34"
+    },
+    "elahifard_2012": {
+      "doi": "10.1002/cphc.201100759",
+      "title": "Direct versus Hydrogen-Assisted CO Dissociation on the Fe(100) Surface: a DFT Study",
+      "publisher": "https://doi.org/10.1002/cphc.201100759",
+      "phase_and_facet": "Fe(100)",
+      "computational_conditions": {
+        "method": "first-principles DFT; direct, formyl, and hydroxycarbene pathways"
+      },
+      "source_artifacts": [
+        "elah_record"
+      ],
+      "temperature_applicability": "not transferred",
+      "pressure_applicability": "not transferred",
+      "classification": "mechanistic reference only",
+      "limitations": "Different facet. No Fe(110) rate or parameter extracted."
+    },
+    "broos_2020": {
+      "doi": "10.1016/j.cattod.2019.02.015",
+      "title": "A quantum-chemical study of the CO dissociation mechanism on low-index Miller planes of θ-Fe3C",
+      "publisher": "https://doi.org/10.1016/j.cattod.2019.02.015",
+      "phase_and_facet": "theta-Fe3C, multiple facets, including carbide (110)",
+      "computational_conditions": {
+        "method": "DFT and microkinetic analysis of direct and assisted scission routes; Table 3, Figure 6"
+      },
+      "source_artifacts": [
+        "broos_paper"
+      ],
+      "temperature_applicability": "not transferred",
+      "pressure_applicability": "not transferred",
+      "classification": "mechanistic reference only",
+      "limitations": "Carbidic carbon, phase and ensemble differ from metallic bcc Fe(110). No barrier or rate imported."
+    },
+    "yin_2019": {
+      "doi": "10.1016/j.jcat.2019.03.007",
+      "title": "Visiting CH4 formation and C1 + C1 couplings to tune CH4 selectivity on Fe surfaces",
+      "publisher": "https://doi.org/10.1016/j.jcat.2019.03.007",
+      "phase_and_facet": "metallic Fe(110)",
+      "computational_conditions": {
+        "scope": "same-paper four-H spectator profile; full model and row data in referenced extraction"
+      },
+      "source_artifacts": [],
+      "temperature_applicability": "see Director extraction",
+      "pressure_applicability": "see Director extraction",
+      "classification": "directly applicable to Fe(110) within the stated source model",
+      "limitations": "Numerical profile has its own source hashes and provenance. Do not pool with Gong, Wang, Li or the project electronic barrier.",
+      "dataset": "../director/yin_profile.json"
+    }
+  },
+  "artifacts": {
+    "gong_paper": {
+      "file": "gong_pdf.pdf",
+      "url": "https://mdpi-res.com/d_attachment/catalysts/catalysts-10-00527/article_deploy/catalysts-10-00527-v2.pdf",
+      "sha256": "3bd13fec9009466a0a1b4a9aefcbfc29280685516cff35e2d3d0b22309514b80",
+      "size_bytes": 3198702,
+      "kind": "primary full paper",
+      "access_and_rights": "CC BY 4.0, Gong et al."
+    },
+    "gong_si": {
+      "file": "gong_si_guess.pdf",
+      "url": "https://mdpi-res.com/d_attachment/catalysts/catalysts-10-00527/article_deploy/catalysts-10-00527-s001.pdf",
+      "sha256": "0da92ab03635ec69ac5d793075cfd428bd5fd1d49e592f882e9680a5a81ab502",
+      "size_bytes": 2101907,
+      "kind": "publisher supplement, Fig S5 visually read",
+      "access_and_rights": "Gong et al., supplement accompanying openly accessible article"
+    },
+    "jiang_paper": {
+      "file": "jiang.pdf",
+      "url": "https://cpb-us-w2.wpmucdn.com/research.seas.ucla.edu/dist/c/2/files/2019/08/EAC-154.pdf",
+      "sha256": "e6c3e1f7500f25d241f076e1376e1005085fc45a957cfeaeb8dfb6c39761e25c",
+      "size_bytes": 439763,
+      "kind": "author-hosted journal PDF",
+      "access_and_rights": "Public author copy; republication rights not established."
+    },
+    "wang_paper": {
+      "file": "wangpdf.pdf",
+      "url": "https://rosdok.uni-rostock.de/file/rosdok_disshab_0000001411/rosdok_derivate_0000028891/Dissertation_Wang_2015.pdf",
+      "sha256": "0d7fce90eb7b9fffe15b6c4cfc4399648ee3b2ae4becf8dc0415aebeae0b858d",
+      "size_bytes": 5409990,
+      "kind": "original journal article reproduced in author dissertation, document pages 60–74",
+      "access_and_rights": "Public author deposit; publisher rights retained."
+    },
+    "wang_si": {
+      "file": "wang_si_pdf.pdf",
+      "url": "https://ndownloader.figshare.com/files/3921655",
+      "sha256": "c9e70f3a1c5e7fc0b9424f2cb2601d57c5e2feebddab4554b80a1d562359e295",
+      "size_bytes": 5849173,
+      "kind": "ACS publisher SI; DOI 10.1021/cs500287r.s001",
+      "access_and_rights": "Publisher Figshare item 2285152; CC BY-NC 4.0"
+    },
+    "li_metadata": {
+      "file": "li_crossref.json",
+      "url": "https://api.crossref.org/works/10.1016/j.susc.2019.121456",
+      "sha256": "9ab177adeeb6ac2acc1c84dde3cedbb91ae5008fd6a7842c0d70446a49bc18f8",
+      "size_bytes": 13524,
+      "kind": "bibliographic metadata, not the numerical table",
+      "access_and_rights": "Public DOI record"
+    },
+    "amaya_metadata": {
+      "file": "amaya.json",
+      "url": "https://ri.conicet.gov.ar/server/api/core/items/e8e4a10c-db27-4889-a04a-4c34391dcc34/bundles",
+      "sha256": "947b639519f0c67508b8f261bec0fa87936564e59dd78a4015a1a8e531ec1247",
+      "size_bytes": 3329,
+      "kind": "repository metadata, full document endpoint returned HTTP 401",
+      "access_and_rights": "Repository record; full PDF unavailable in this run."
+    },
+    "elah_record": {
+      "file": "elah.html",
+      "url": "https://research.tue.nl/en/publications/direct-versus-hydrogen-assisted-co-dissociation-on-the-fe100-surf/",
+      "sha256": "d69217d9727e0583e7a1b208fc563d6434abd438e360e518e08a78e40ef0dd49",
+      "size_bytes": 201017,
+      "kind": "institutional author publication record",
+      "access_and_rights": "Public abstract; no transferable reaction values used."
+    },
+    "broos_paper": {
+      "file": "broos.pdf",
+      "url": "https://pure.tue.nl/ws/files/142984796/1_s2.0_S092058611831616X_main.pdf",
+      "sha256": "2749e58b2e64e69555c0349d9259bd7754d7805ea4f633545b501e2d42406e91",
+      "size_bytes": 1594717,
+      "kind": "author-hosted primary article",
+      "access_and_rights": "Institutional version of record, CC BY as stated on PDF p1."
+    }
+  },
+  "parameter_rows": [
+    {
+      "id": "gong_A",
+      "source": "gong_2020",
+      "locator": "SI Fig S5, PDF p6",
+      "initial_state": "CO*+2H*",
+      "final_state": "C*+O*+2H* (direct product basin)",
+      "direction": "as written",
+      "coverage": "1 CO + 2H per 16 surface Fe initially. Spectator counts indicated in states.",
+      "value_kind": "published",
+      "values": {
+        "initial_eV": "-3.42",
+        "TS_eV": "-1.91",
+        "final_eV": "-4.25"
+      },
+      "energy_reference": "clean slab + CO(g) + H2(g) at zero in Fig S5; DFT stationary-point energies. Table 3 Ea=ETS−EIS; rates include harmonic qTS/qIS (eqs 1–2). No complete finite-T free-energy diagram extracted.",
+      "classification": "directly applicable to Fe(110) within the stated source model",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "gong_A_differences",
+      "source": "gong_2020",
+      "locator": "arithmetic from gong_A",
+      "initial_state": "CO*+2H*",
+      "final_state": "C*+O*+2H* (direct product basin)",
+      "direction": "as written",
+      "coverage": "1 CO + 2H per 16 surface Fe initially. Spectator counts indicated in states.",
+      "value_kind": "derived",
+      "values": {
+        "Ea_forward_eV": "1.51",
+        "delta_E_eV": "-0.83",
+        "Ea_reverse_eV": "2.34"
+      },
+      "energy_reference": "clean slab + CO(g) + H2(g) at zero in Fig S5; DFT stationary-point energies. Table 3 Ea=ETS−EIS; rates include harmonic qTS/qIS (eqs 1–2). No complete finite-T free-energy diagram extracted.",
+      "classification": "directly applicable to Fe(110) within the stated source model",
+      "uncertainty": "Derived from values printed to 0.01 eV. No reverse rate constant derived.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "gong_B1",
+      "source": "gong_2020",
+      "locator": "SI Fig S5, PDF p6; Table 3, main PDF p10",
+      "initial_state": "CO*+2H*",
+      "final_state": "HCO*+H*",
+      "direction": "as written",
+      "coverage": "1 CO + 2H per 16 surface Fe initially. Spectator counts indicated in states.",
+      "value_kind": "published",
+      "values": {
+        "initial_eV": "-3.42",
+        "TS_eV": "-2.11",
+        "final_eV": "-2.65",
+        "Ea_eV": "1.31",
+        "forward_rate_per_configured_complex_s_inverse_600K": "7.12"
+      },
+      "energy_reference": "clean slab + CO(g) + H2(g) at zero in Fig S5; DFT stationary-point energies. Table 3 Ea=ETS−EIS; rates include harmonic qTS/qIS (eqs 1–2). No complete finite-T free-energy diagram extracted.",
+      "classification": "directly applicable to Fe(110) within the stated source model",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "gong_B1_differences",
+      "source": "gong_2020",
+      "locator": "arithmetic from gong_B1",
+      "initial_state": "CO*+2H*",
+      "final_state": "HCO*+H*",
+      "direction": "as written",
+      "coverage": "1 CO + 2H per 16 surface Fe initially. Spectator counts indicated in states.",
+      "value_kind": "derived",
+      "values": {
+        "Ea_forward_eV": "1.31",
+        "delta_E_eV": "0.77",
+        "Ea_reverse_eV": "0.54"
+      },
+      "energy_reference": "clean slab + CO(g) + H2(g) at zero in Fig S5; DFT stationary-point energies. Table 3 Ea=ETS−EIS; rates include harmonic qTS/qIS (eqs 1–2). No complete finite-T free-energy diagram extracted.",
+      "classification": "directly applicable to Fe(110) within the stated source model",
+      "uncertainty": "Derived from values printed to 0.01 eV. No reverse rate constant derived.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "gong_B2",
+      "source": "gong_2020",
+      "locator": "SI Fig S5, PDF p6; Table 3, main PDF p10",
+      "initial_state": "HCO*+H*",
+      "final_state": "CH*+O*+H*",
+      "direction": "as written",
+      "coverage": "1 CO + 2H per 16 surface Fe initially. Spectator counts indicated in states.",
+      "value_kind": "published",
+      "values": {
+        "initial_eV": "-2.65",
+        "TS_eV": "-2.19",
+        "final_eV": "-3.83",
+        "Ea_eV": "0.46",
+        "forward_rate_per_configured_complex_s_inverse_600K": "3.69e8"
+      },
+      "energy_reference": "clean slab + CO(g) + H2(g) at zero in Fig S5; DFT stationary-point energies. Table 3 Ea=ETS−EIS; rates include harmonic qTS/qIS (eqs 1–2). No complete finite-T free-energy diagram extracted.",
+      "classification": "directly applicable to Fe(110) within the stated source model",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "gong_B2_differences",
+      "source": "gong_2020",
+      "locator": "arithmetic from gong_B2",
+      "initial_state": "HCO*+H*",
+      "final_state": "CH*+O*+H*",
+      "direction": "as written",
+      "coverage": "1 CO + 2H per 16 surface Fe initially. Spectator counts indicated in states.",
+      "value_kind": "derived",
+      "values": {
+        "Ea_forward_eV": "0.46",
+        "delta_E_eV": "-1.18",
+        "Ea_reverse_eV": "1.64"
+      },
+      "energy_reference": "clean slab + CO(g) + H2(g) at zero in Fig S5; DFT stationary-point energies. Table 3 Ea=ETS−EIS; rates include harmonic qTS/qIS (eqs 1–2). No complete finite-T free-energy diagram extracted.",
+      "classification": "directly applicable to Fe(110) within the stated source model",
+      "uncertainty": "Derived from values printed to 0.01 eV. No reverse rate constant derived.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "jiang_A",
+      "source": "jiang_2004",
+      "locator": "Fig 5 and discussion, p173",
+      "initial_state": "on-top CO*",
+      "final_state": "embedded C and adsorbed O",
+      "direction": "as written",
+      "coverage": "0.25 ML CO, zero H",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "1.52",
+        "delta_E_eV": "~+0.50"
+      },
+      "energy_reference": "relaxed on-top adsorbed CO as initial state; PBE",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "wang_A_1",
+      "source": "wang_2014",
+      "locator": "Table 2 p1997; SI Fig S7 and Fig S12",
+      "initial_state": "1CO*",
+      "final_state": "0CO*+C*+O*",
+      "direction": "as written",
+      "coverage": "1/12 ML CO; H=0",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "1.51",
+        "desorption_eV": "1.88",
+        "delta_E_eV": "-0.46"
+      },
+      "energy_reference": "each coverage-specific adsorbed initial state; first scission; uncorrected DFT",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "wang_A_2",
+      "source": "wang_2014",
+      "locator": "Table 2 p1997; SI Fig S7 and Fig S12",
+      "initial_state": "2CO*",
+      "final_state": "1CO*+C*+O*",
+      "direction": "as written",
+      "coverage": "2/12 ML CO; H=0",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "1.48",
+        "desorption_eV": "1.86",
+        "delta_E_eV": "-0.44"
+      },
+      "energy_reference": "each coverage-specific adsorbed initial state; first scission; uncorrected DFT",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "wang_A_3",
+      "source": "wang_2014",
+      "locator": "Table 2 p1997; SI Fig S7 and Fig S12",
+      "initial_state": "3CO*",
+      "final_state": "2CO*+C*+O*",
+      "direction": "as written",
+      "coverage": "3/12 ML CO; H=0",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "1.57",
+        "desorption_eV": "1.82",
+        "delta_E_eV": "-0.17"
+      },
+      "energy_reference": "each coverage-specific adsorbed initial state; first scission; uncorrected DFT",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "wang_A_4",
+      "source": "wang_2014",
+      "locator": "Table 2 p1997; SI Fig S7 and Fig S12",
+      "initial_state": "4CO*",
+      "final_state": "3CO*+C*+O*",
+      "direction": "as written",
+      "coverage": "4/12 ML CO; H=0",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "1.53",
+        "desorption_eV": "1.67",
+        "delta_E_eV": "-0.24"
+      },
+      "energy_reference": "each coverage-specific adsorbed initial state; first scission; uncorrected DFT",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "wang_A_5",
+      "source": "wang_2014",
+      "locator": "Table 2 p1997; SI Fig S7 and Fig S12",
+      "initial_state": "5CO*",
+      "final_state": "4CO*+C*+O*",
+      "direction": "as written",
+      "coverage": "5/12 ML CO; H=0",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "1.70",
+        "desorption_eV": "1.56",
+        "delta_E_eV": "-0.44"
+      },
+      "energy_reference": "each coverage-specific adsorbed initial state; first scission; uncorrected DFT",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "wang_A_1_ZPE",
+      "source": "wang_2014",
+      "locator": "SI Table S1 pS4",
+      "initial_state": "1CO*",
+      "final_state": "C*+O*",
+      "direction": "as written",
+      "coverage": "1/12 ML CO; H=0",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_ZPE_eV": "1.48",
+        "delta_E_ZPE_eV": "-0.42"
+      },
+      "energy_reference": "one-CO configuration after the authors’ ZPE correction; no finite-temperature entropy included",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "li_B1_0.04",
+      "source": "li_2019",
+      "locator": "Results and discussion, paragraph introducing Table 1/Fig 1 and Figs S1–S6. https://www.sciencedirect.com/science/article/pii/S0039602819302651",
+      "initial_state": "CO* + H*",
+      "final_state": "HCO*",
+      "direction": "as written",
+      "coverage": "0.04 ML CO; H arrangement not resolved here",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "0.95",
+        "delta_E_eV": "+0.72"
+      },
+      "energy_reference": "relative to surface CO + H for the corresponding reported configuration; ZPE metadata unresolved.",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "li_B1_0.06",
+      "source": "li_2019",
+      "locator": "Results and discussion, paragraph introducing Table 1/Fig 1 and Figs S1–S6. https://www.sciencedirect.com/science/article/pii/S0039602819302651",
+      "initial_state": "CO* + H*",
+      "final_state": "HCO*",
+      "direction": "as written",
+      "coverage": "0.06 ML CO; H arrangement not resolved here",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "1.06",
+        "delta_E_eV": null
+      },
+      "energy_reference": "relative to surface CO + H for the corresponding reported configuration; ZPE metadata unresolved.",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "li_B1_0.11",
+      "source": "li_2019",
+      "locator": "Results and discussion, paragraph introducing Table 1/Fig 1 and Figs S1–S6. https://www.sciencedirect.com/science/article/pii/S0039602819302651",
+      "initial_state": "CO* + H*",
+      "final_state": "HCO*",
+      "direction": "as written",
+      "coverage": "0.11 ML CO; H arrangement not resolved here",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "1.11",
+        "delta_E_eV": null
+      },
+      "energy_reference": "relative to surface CO + H for the corresponding reported configuration; ZPE metadata unresolved.",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "li_B1_0.25",
+      "source": "li_2019",
+      "locator": "Results and discussion, paragraph introducing Table 1/Fig 1 and Figs S1–S6. https://www.sciencedirect.com/science/article/pii/S0039602819302651",
+      "initial_state": "CO* + H*",
+      "final_state": "HCO*",
+      "direction": "as written",
+      "coverage": "0.25 ML CO; H arrangement not resolved here",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "0.61",
+        "delta_E_eV": "+0.48"
+      },
+      "energy_reference": "relative to surface CO + H for the corresponding reported configuration; ZPE metadata unresolved.",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "li_B1_0.50",
+      "source": "li_2019",
+      "locator": "Results and discussion, paragraph introducing Table 1/Fig 1 and Figs S1–S6. https://www.sciencedirect.com/science/article/pii/S0039602819302651",
+      "initial_state": "CO* + H*",
+      "final_state": "HCO*",
+      "direction": "as written",
+      "coverage": "0.50 ML CO; H arrangement not resolved here",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "1.07",
+        "delta_E_eV": null
+      },
+      "energy_reference": "relative to surface CO + H for the corresponding reported configuration; ZPE metadata unresolved.",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    },
+    {
+      "id": "li_B1_0.75",
+      "source": "li_2019",
+      "locator": "Results and discussion, paragraph introducing Table 1/Fig 1 and Figs S1–S6. https://www.sciencedirect.com/science/article/pii/S0039602819302651",
+      "initial_state": "CO* + H*",
+      "final_state": "HCO*",
+      "direction": "as written",
+      "coverage": "0.75 ML CO; H arrangement not resolved here",
+      "value_kind": "published",
+      "values": {
+        "Ea_forward_eV": "0.74",
+        "delta_E_eV": null
+      },
+      "energy_reference": "relative to surface CO + H for the corresponding reported configuration; ZPE metadata unresolved.",
+      "classification": "conditionally transferable",
+      "uncertainty": "No numerical uncertainty supplied for this row.",
+      "conditions": "Inherit temperature, pressure, phase, facet, functional, units and limitations from source and field names."
+    }
+  ],
+  "uncertainties": {
+    "without_verified_partner": "A missing reverse rate or forward prefactor has insufficient evidence for dimensional kinetics even when a reverse electronic barrier can be obtained by subtraction.",
+    "coverage": "The CO-only and H-assisted scans do not determine a universal coverage correction."
+  },
+  "retrieved_utc": "2026-12-02T04:33:13.526061+00:00",
+  "local_cache_note": "Downloaded original source bytes are in local source_cache/ next to this file. Download URLs and SHA-256 hashes are sufficient to check a retrieved copy independently. Restricted originals are not redistributed in Git."
+}

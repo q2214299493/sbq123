@@ -1,0 +1,1374 @@
+{
+  "assessed": {
+    "common_basis": {
+      "met": [],
+      "status": "unknown",
+      "unknown": [],
+      "unmet": []
+    }
+  },
+  "batch": 1,
+  "case": {
+    "path": "D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\director\\case.json",
+    "sha256": "5c63b4822a06fab8a66dfa278c45daa00d7ca22ad3d755e94fa8bab0baec43e9"
+  },
+  "case_history": [
+    {
+      "path": "D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\director\\case.json",
+      "sha256": "5c63b4822a06fab8a66dfa278c45daa00d7ca22ad3d755e94fa8bab0baec43e9"
+    }
+  ],
+  "checkpoints": [
+    {
+      "action": "add-task",
+      "plan_version": 2,
+      "reason": "Director assigned the requested specialty",
+      "result": "mechanism",
+      "trigger": {}
+    },
+    {
+      "action": "transition",
+      "plan_version": 3,
+      "reason": "Local review may proceed",
+      "result": "mechanism",
+      "trigger": {}
+    },
+    {
+      "action": "add-task",
+      "plan_version": 4,
+      "reason": "Director assigned the requested specialty",
+      "result": "kinetics",
+      "trigger": {}
+    },
+    {
+      "action": "transition",
+      "plan_version": 5,
+      "reason": "Local review may proceed",
+      "result": "kinetics",
+      "trigger": {}
+    },
+    {
+      "action": "add-task",
+      "plan_version": 6,
+      "reason": "Director assigned the requested specialty",
+      "result": "atomistic",
+      "trigger": {}
+    },
+    {
+      "action": "transition",
+      "plan_version": 7,
+      "reason": "Local review may proceed",
+      "result": "atomistic",
+      "trigger": {}
+    },
+    {
+      "action": "add-task",
+      "plan_version": 8,
+      "reason": "Director assigned the requested specialty",
+      "result": "production",
+      "trigger": {}
+    },
+    {
+      "action": "transition",
+      "plan_version": 9,
+      "reason": "Approval required for production inputs",
+      "result": "production",
+      "trigger": {}
+    },
+    {
+      "action": "transition",
+      "plan_version": 10,
+      "reason": "Director delegated bounded atomistic strategy for assignment 45c78b25ad8e0aa3b6637023b5164d6b5ccd50c7560db98e36aa32bf819a92be",
+      "result": "atomistic",
+      "trigger": {}
+    },
+    {
+      "action": "reconcile",
+      "plan_version": 11,
+      "reason": "Host checked delegated result 28e98b28e56b841ecf3477b7984df7a868af5aa2100c95335a56ff7d192eecf1",
+      "result": "atomistic",
+      "trigger": {
+        "execution_observation": "e11969631ba5544f542aa95be7f3b09915f68ea65beb1e6dc0848008475d6508"
+      }
+    },
+    {
+      "action": "transition",
+      "plan_version": 12,
+      "reason": "Return Specialist result: authorization_required",
+      "result": "atomistic",
+      "trigger": {
+        "execution_observation": "e11969631ba5544f542aa95be7f3b09915f68ea65beb1e6dc0848008475d6508"
+      }
+    },
+    {
+      "action": "decision",
+      "reason": "Director closed the planning round with an unresolved experimental question.",
+      "response_sha256": "450df12a942e691cfaeb7e8b38134c0db8514d3b49797e39b4364b151855ecae",
+      "result": {
+        "all_batches_decided": true,
+        "batch": 0,
+        "changed_tasks": [
+          "assessment"
+        ]
+      },
+      "transport": null
+    },
+    {
+      "action": "transition",
+      "plan_version": 14,
+      "reason": "Integrate and check the completed specialist review artifacts",
+      "result": "mechanism",
+      "trigger": {}
+    },
+    {
+      "action": "reconcile",
+      "plan_version": 15,
+      "reason": "This operator receipt records review output; it grants no solver execution or scientific qualification.",
+      "result": "mechanism",
+      "trigger": {
+        "execution_observation": "3080571beb996b8d273f78898c391d0a5c7d769277d250649b6a3bb6009d8b62"
+      }
+    },
+    {
+      "action": "transition",
+      "plan_version": 16,
+      "reason": "Specialist review and its outputs are recorded.",
+      "result": "mechanism",
+      "trigger": {
+        "execution_observation": "3080571beb996b8d273f78898c391d0a5c7d769277d250649b6a3bb6009d8b62"
+      }
+    },
+    {
+      "action": "transition",
+      "plan_version": 17,
+      "reason": "Integrate and check the completed specialist review artifacts",
+      "result": "kinetics",
+      "trigger": {}
+    },
+    {
+      "action": "reconcile",
+      "plan_version": 18,
+      "reason": "This operator receipt records review output; it grants no solver execution or scientific qualification.",
+      "result": "kinetics",
+      "trigger": {
+        "execution_observation": "947f52a0014e9d3edd567428486e6fa19c4552df07129c16836f2553e7ac0baf"
+      }
+    },
+    {
+      "action": "transition",
+      "plan_version": 19,
+      "reason": "Specialist review and its outputs are recorded.",
+      "result": "kinetics",
+      "trigger": {
+        "execution_observation": "947f52a0014e9d3edd567428486e6fa19c4552df07129c16836f2553e7ac0baf"
+      }
+    },
+    {
+      "action": "transition",
+      "plan_version": 20,
+      "reason": "Native export of the shared physical network failed. See scientific_decision.json SHA256 148e618f2742274c377f2a98b8c4894b21c0e8d15f6a4cf2fe97026cad9a5f45",
+      "result": "assessment",
+      "trigger": {}
+    },
+    {
+      "action": "pause",
+      "plan_version": 20,
+      "reason": "Stop for owner review with DFT/NEB preparation awaiting approval.",
+      "result": null,
+      "trigger": {}
+    }
+  ],
+  "evidence": {},
+  "evidence_issues": {},
+  "generation": 19,
+  "goal": "Compare transient CO cleavage on ferromagnetic Fe(110) via direct, HCO and COH routes from a defined CO/H coverage.",
+  "history": [
+    {
+      "changed_tasks": [
+        "assessment"
+      ],
+      "changes": {
+        "assessment": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "cfd83cba646ed11d05683840b574103ce223f7a17886b2bf1255fed5e46ae96b",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "adaptive_planning",
+            "objective": "Review whether three pathway contributions are identifiable",
+            "scope": "Closed transient, no gas exchange; orchestration only"
+          },
+          "phase": "proposed",
+          "reconciliation_required": false,
+          "requirements": [
+            "common_basis"
+          ],
+          "stale_evidence": [],
+          "status": "proposed",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 1,
+      "preserved_tasks": [],
+      "previous_version": 0,
+      "reason": "Open research tasks for the registered case",
+      "superseded_tasks": [],
+      "triggering_evidence": {
+        "case": "5c63b4822a06fab8a66dfa278c45daa00d7ca22ad3d755e94fa8bab0baec43e9"
+      }
+    },
+    {
+      "changed_tasks": [
+        "mechanism"
+      ],
+      "changes": {
+        "mechanism": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "5989685b39cb6b83937926b95f2fbbacac2ca9fc29ed15b059112f991c455009",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "literature_review",
+            "objective": "Extract Fe(110) rates with source-specific qualification",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "proposed",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "proposed",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 2,
+      "preserved_tasks": [
+        "assessment"
+      ],
+      "previous_version": 1,
+      "reason": "Director assigned the requested specialty",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "mechanism"
+      ],
+      "changes": {
+        "mechanism": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "5989685b39cb6b83937926b95f2fbbacac2ca9fc29ed15b059112f991c455009",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "literature_review",
+            "objective": "Extract Fe(110) rates with source-specific qualification",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "ready",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "ready",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 3,
+      "preserved_tasks": [
+        "assessment"
+      ],
+      "previous_version": 2,
+      "reason": "Local review may proceed",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "kinetics"
+      ],
+      "changes": {
+        "kinetics": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "7ae3bf015d0b49518445363b61a4e242da6c4ffebe817846c8134f6cda3024cf",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "kinetic_analysis",
+            "objective": "Test transient network using native adapters with available literature parameters",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "proposed",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "proposed",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 4,
+      "preserved_tasks": [
+        "assessment",
+        "mechanism"
+      ],
+      "previous_version": 3,
+      "reason": "Director assigned the requested specialty",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "kinetics"
+      ],
+      "changes": {
+        "kinetics": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "7ae3bf015d0b49518445363b61a4e242da6c4ffebe817846c8134f6cda3024cf",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "kinetic_analysis",
+            "objective": "Test transient network using native adapters with available literature parameters",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "ready",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "ready",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 5,
+      "preserved_tasks": [
+        "assessment",
+        "mechanism"
+      ],
+      "previous_version": 4,
+      "reason": "Local review may proceed",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "atomistic"
+      ],
+      "changes": {
+        "atomistic": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "a909fbdcc81d2cf7b4eb69ec7a480759f00c0b986d18ab386948deede53b2b3a",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "atomistic_strategy",
+            "objective": "Review reusable Fe(110) structures and missing calculations",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "proposed",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "proposed",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 6,
+      "preserved_tasks": [
+        "assessment",
+        "kinetics",
+        "mechanism"
+      ],
+      "previous_version": 5,
+      "reason": "Director assigned the requested specialty",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "atomistic"
+      ],
+      "changes": {
+        "atomistic": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "a909fbdcc81d2cf7b4eb69ec7a480759f00c0b986d18ab386948deede53b2b3a",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "atomistic_strategy",
+            "objective": "Review reusable Fe(110) structures and missing calculations",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "ready",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "ready",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 7,
+      "preserved_tasks": [
+        "assessment",
+        "kinetics",
+        "mechanism"
+      ],
+      "previous_version": 6,
+      "reason": "Local review may proceed",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "production"
+      ],
+      "changes": {
+        "production": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "333f5b88a5b36205a67599e013ac6952bef54c90cd9d62801299f4f52c5f446d",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "approval_review",
+            "objective": "Review eventual missing Fe(110) production inputs",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "proposed",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "proposed",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 8,
+      "preserved_tasks": [
+        "assessment",
+        "atomistic",
+        "kinetics",
+        "mechanism"
+      ],
+      "previous_version": 7,
+      "reason": "Director assigned the requested specialty",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "production"
+      ],
+      "changes": {
+        "production": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "333f5b88a5b36205a67599e013ac6952bef54c90cd9d62801299f4f52c5f446d",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "approval_review",
+            "objective": "Review eventual missing Fe(110) production inputs",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "awaiting_approval",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "awaiting_approval",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 9,
+      "preserved_tasks": [
+        "assessment",
+        "atomistic",
+        "kinetics",
+        "mechanism"
+      ],
+      "previous_version": 8,
+      "reason": "Approval required for production inputs",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "atomistic"
+      ],
+      "changes": {
+        "atomistic": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "a909fbdcc81d2cf7b4eb69ec7a480759f00c0b986d18ab386948deede53b2b3a",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "atomistic_strategy",
+            "objective": "Review reusable Fe(110) structures and missing calculations",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "running",
+          "reconciliation_required": true,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "running",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 10,
+      "preserved_tasks": [
+        "assessment",
+        "kinetics",
+        "mechanism",
+        "production"
+      ],
+      "previous_version": 9,
+      "reason": "Director delegated bounded atomistic strategy for assignment 45c78b25ad8e0aa3b6637023b5164d6b5ccd50c7560db98e36aa32bf819a92be",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "atomistic"
+      ],
+      "changes": {
+        "atomistic": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": {
+            "authority": "operator_receipt",
+            "path": "D:\\SBQ123_fe110_literature_run\\atomistic_delegation\\run\\receipt.json",
+            "sha256": "e11969631ba5544f542aa95be7f3b09915f68ea65beb1e6dc0848008475d6508",
+            "source_id": "atomistic/28e98b28e56b841ecf3477b7984df7a868af5aa2100c95335a56ff7d192eecf1",
+            "status": "failed"
+          },
+          "fingerprint": "a909fbdcc81d2cf7b4eb69ec7a480759f00c0b986d18ab386948deede53b2b3a",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "atomistic_strategy",
+            "objective": "Review reusable Fe(110) structures and missing calculations",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "running",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "running",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 11,
+      "preserved_tasks": [
+        "assessment",
+        "kinetics",
+        "mechanism",
+        "production"
+      ],
+      "previous_version": 10,
+      "reason": "Host checked delegated result 28e98b28e56b841ecf3477b7984df7a868af5aa2100c95335a56ff7d192eecf1",
+      "superseded_tasks": [],
+      "triggering_evidence": {
+        "execution_observation": "e11969631ba5544f542aa95be7f3b09915f68ea65beb1e6dc0848008475d6508"
+      }
+    },
+    {
+      "changed_tasks": [
+        "atomistic"
+      ],
+      "changes": {
+        "atomistic": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": {
+            "authority": "operator_receipt",
+            "path": "D:\\SBQ123_fe110_literature_run\\atomistic_delegation\\run\\receipt.json",
+            "sha256": "e11969631ba5544f542aa95be7f3b09915f68ea65beb1e6dc0848008475d6508",
+            "source_id": "atomistic/28e98b28e56b841ecf3477b7984df7a868af5aa2100c95335a56ff7d192eecf1",
+            "status": "failed"
+          },
+          "fingerprint": "a909fbdcc81d2cf7b4eb69ec7a480759f00c0b986d18ab386948deede53b2b3a",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "atomistic_strategy",
+            "objective": "Review reusable Fe(110) structures and missing calculations",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "failed",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "failed",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 12,
+      "preserved_tasks": [
+        "assessment",
+        "kinetics",
+        "mechanism",
+        "production"
+      ],
+      "previous_version": 11,
+      "reason": "Return Specialist result: authorization_required",
+      "superseded_tasks": [],
+      "triggering_evidence": {
+        "execution_observation": "e11969631ba5544f542aa95be7f3b09915f68ea65beb1e6dc0848008475d6508"
+      }
+    },
+    {
+      "changed_tasks": [
+        "assessment"
+      ],
+      "changes": {
+        "assessment": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "decision": {
+            "alternatives": [
+              {
+                "authorization": "planning_only",
+                "blockers": [],
+                "category": "acquire_additional_evidence",
+                "effect": "Recover the branch-resolved harmonic factors and matched basin identities.",
+                "gain": "Test reversal versus scission from HCO.",
+                "id": "recover",
+                "limitation": "Sources may not report the needed frequencies.",
+                "objective": "Recover the branch-resolved harmonic factors and matched basin identities.",
+                "requires": [],
+                "resource_estimate": null,
+                "risk": "A published surface and the local facet may use different basins.",
+                "target": "assessment",
+                "tradeoff": "Resolve a smaller source gap before expanding the calculation set."
+              },
+              {
+                "authorization": "planning_only",
+                "blockers": [],
+                "category": "wait_for_external_input",
+                "effect": "Wait for an independent parameter and surface-site review.",
+                "gain": "Establish the applicability of the event mapping.",
+                "id": "await",
+                "limitation": "Review does not generate additional measurements.",
+                "objective": "Wait for an independent parameter and surface-site review.",
+                "requires": [],
+                "resource_estimate": null,
+                "risk": "A published surface and the local facet may use different basins.",
+                "target": "assessment",
+                "tradeoff": "Resolve a smaller source gap before expanding the calculation set."
+              }
+            ],
+            "because": [],
+            "critique": {
+              "alternative_explanation": "HCO may form and return to CO more often than it cleaves.",
+              "assumption": "Independent ensembles share an attempt frequency only in the exploratory comparison.",
+              "independent_work": "Preserve review of the separately bound local direct TS.",
+              "missing_or_conflicting": "Forward rates at a different H coverage leave the reverse competition unresolved.",
+              "necessity": "Record concrete missing quantities before requesting new DFT.",
+              "prerequisites": "Coordinate mapping, local spectator H and thermal reference must match."
+            },
+            "evidence_sha256": {},
+            "hypotheses": {
+              "identifiability": {
+                "about": "common_basis",
+                "contradicting": [],
+                "description": "A common reviewed rate and event basis can identify the dominant first-cleavage branch.",
+                "expects": "met",
+                "id": "identifiability",
+                "last_revision_reason": "Await directional prefactors, entropy and vacancy mapping.",
+                "scope": "assessment",
+                "status": "unresolved",
+                "supporting": [],
+                "unresolved": [
+                  "common_basis"
+                ]
+              }
+            },
+            "interpretation": "The requested three-way physical ranking remains open.",
+            "missing": [
+              "common_basis"
+            ],
+            "rationale": "The direct/HCO prediction changes with relative prefactors. Check the original inputs first.",
+            "selected": "recover",
+            "would_change": "A same-cell, same-coverage directional rate set and a reviewed physical event footprint."
+          },
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "cfd83cba646ed11d05683840b574103ce223f7a17886b2bf1255fed5e46ae96b",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "adaptive_planning",
+            "objective": "Review whether three pathway contributions are identifiable",
+            "scope": "Closed transient, no gas exchange; orchestration only"
+          },
+          "phase": "proposed",
+          "reconciliation_required": false,
+          "requirements": [
+            "common_basis"
+          ],
+          "stale_evidence": [],
+          "status": "proposed",
+          "superseded_by": null
+        }
+      },
+      "decision_details": {
+        "changed_hypotheses": [
+          "assessment/identifiability"
+        ],
+        "invalidated_prerequisites": [],
+        "rationale": "assessment: The direct/HCO prediction changes with relative prefactors. Check the original inputs first."
+      },
+      "new_version": 13,
+      "preserved_tasks": [
+        "atomistic",
+        "kinetics",
+        "mechanism",
+        "production"
+      ],
+      "previous_version": 12,
+      "reason": "Director closed the planning round with an unresolved experimental question.",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "mechanism"
+      ],
+      "changes": {
+        "mechanism": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "5989685b39cb6b83937926b95f2fbbacac2ca9fc29ed15b059112f991c455009",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "literature_review",
+            "objective": "Extract Fe(110) rates with source-specific qualification",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "running",
+          "reconciliation_required": true,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "running",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 14,
+      "preserved_tasks": [
+        "assessment",
+        "atomistic",
+        "kinetics",
+        "production"
+      ],
+      "previous_version": 13,
+      "reason": "Integrate and check the completed specialist review artifacts",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "mechanism"
+      ],
+      "changes": {
+        "mechanism": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": {
+            "authority": "operator_receipt",
+            "path": "D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\director\\mechanism-receipt.json",
+            "sha256": "3080571beb996b8d273f78898c391d0a5c7d769277d250649b6a3bb6009d8b62",
+            "source_id": "literature/evidence.json@sha256:375d8fd5585b9f0a5aba52986163d5b5c4004ed11af3cb40caeaecda8676b1dd",
+            "status": "finished"
+          },
+          "fingerprint": "5989685b39cb6b83937926b95f2fbbacac2ca9fc29ed15b059112f991c455009",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "literature_review",
+            "objective": "Extract Fe(110) rates with source-specific qualification",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "running",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "running",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 15,
+      "preserved_tasks": [
+        "assessment",
+        "atomistic",
+        "kinetics",
+        "production"
+      ],
+      "previous_version": 14,
+      "reason": "This operator receipt records review output; it grants no solver execution or scientific qualification.",
+      "superseded_tasks": [],
+      "triggering_evidence": {
+        "execution_observation": "3080571beb996b8d273f78898c391d0a5c7d769277d250649b6a3bb6009d8b62"
+      }
+    },
+    {
+      "changed_tasks": [
+        "mechanism"
+      ],
+      "changes": {
+        "mechanism": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": {
+            "authority": "operator_receipt",
+            "path": "D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\director\\mechanism-receipt.json",
+            "sha256": "3080571beb996b8d273f78898c391d0a5c7d769277d250649b6a3bb6009d8b62",
+            "source_id": "literature/evidence.json@sha256:375d8fd5585b9f0a5aba52986163d5b5c4004ed11af3cb40caeaecda8676b1dd",
+            "status": "finished"
+          },
+          "fingerprint": "5989685b39cb6b83937926b95f2fbbacac2ca9fc29ed15b059112f991c455009",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "literature_review",
+            "objective": "Extract Fe(110) rates with source-specific qualification",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "completed",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "completed",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 16,
+      "preserved_tasks": [
+        "assessment",
+        "atomistic",
+        "kinetics",
+        "production"
+      ],
+      "previous_version": 15,
+      "reason": "Specialist review and its outputs are recorded.",
+      "superseded_tasks": [],
+      "triggering_evidence": {
+        "execution_observation": "3080571beb996b8d273f78898c391d0a5c7d769277d250649b6a3bb6009d8b62"
+      }
+    },
+    {
+      "changed_tasks": [
+        "kinetics"
+      ],
+      "changes": {
+        "kinetics": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "7ae3bf015d0b49518445363b61a4e242da6c4ffebe817846c8134f6cda3024cf",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "kinetic_analysis",
+            "objective": "Test transient network using native adapters with available literature parameters",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "running",
+          "reconciliation_required": true,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "running",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 17,
+      "preserved_tasks": [
+        "assessment",
+        "atomistic",
+        "mechanism",
+        "production"
+      ],
+      "previous_version": 16,
+      "reason": "Integrate and check the completed specialist review artifacts",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    },
+    {
+      "changed_tasks": [
+        "kinetics"
+      ],
+      "changes": {
+        "kinetics": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": {
+            "authority": "operator_receipt",
+            "path": "D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\director\\kinetics-receipt.json",
+            "sha256": "947f52a0014e9d3edd567428486e6fa19c4552df07129c16836f2553e7ac0baf",
+            "source_id": "kinetics/verification.json@sha256:7dd60f10a4b20e0de3c54de0c11c60a4c6a1e8840ae7287dd6cadcbd095c78c0",
+            "status": "finished"
+          },
+          "fingerprint": "7ae3bf015d0b49518445363b61a4e242da6c4ffebe817846c8134f6cda3024cf",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "kinetic_analysis",
+            "objective": "Test transient network using native adapters with available literature parameters",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "running",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "running",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 18,
+      "preserved_tasks": [
+        "assessment",
+        "atomistic",
+        "mechanism",
+        "production"
+      ],
+      "previous_version": 17,
+      "reason": "This operator receipt records review output; it grants no solver execution or scientific qualification.",
+      "superseded_tasks": [],
+      "triggering_evidence": {
+        "execution_observation": "947f52a0014e9d3edd567428486e6fa19c4552df07129c16836f2553e7ac0baf"
+      }
+    },
+    {
+      "changed_tasks": [
+        "kinetics"
+      ],
+      "changes": {
+        "kinetics": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": {
+            "authority": "operator_receipt",
+            "path": "D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\director\\kinetics-receipt.json",
+            "sha256": "947f52a0014e9d3edd567428486e6fa19c4552df07129c16836f2553e7ac0baf",
+            "source_id": "kinetics/verification.json@sha256:7dd60f10a4b20e0de3c54de0c11c60a4c6a1e8840ae7287dd6cadcbd095c78c0",
+            "status": "finished"
+          },
+          "fingerprint": "7ae3bf015d0b49518445363b61a4e242da6c4ffebe817846c8134f6cda3024cf",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "kinetic_analysis",
+            "objective": "Test transient network using native adapters with available literature parameters",
+            "scope": "Ferromagnetic Fe(110)"
+          },
+          "phase": "completed",
+          "reconciliation_required": false,
+          "requirements": [],
+          "stale_evidence": [],
+          "status": "completed",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 19,
+      "preserved_tasks": [
+        "assessment",
+        "atomistic",
+        "mechanism",
+        "production"
+      ],
+      "previous_version": 18,
+      "reason": "Specialist review and its outputs are recorded.",
+      "superseded_tasks": [],
+      "triggering_evidence": {
+        "execution_observation": "947f52a0014e9d3edd567428486e6fa19c4552df07129c16836f2553e7ac0baf"
+      }
+    },
+    {
+      "changed_tasks": [
+        "assessment"
+      ],
+      "changes": {
+        "assessment": {
+          "blocked_by": [],
+          "calculation_id": null,
+          "decision": {
+            "alternatives": [
+              {
+                "authorization": "planning_only",
+                "blockers": [],
+                "category": "acquire_additional_evidence",
+                "effect": "Recover the branch-resolved harmonic factors and matched basin identities.",
+                "gain": "Test reversal versus scission from HCO.",
+                "id": "recover",
+                "limitation": "Sources may not report the needed frequencies.",
+                "objective": "Recover the branch-resolved harmonic factors and matched basin identities.",
+                "requires": [],
+                "resource_estimate": null,
+                "risk": "A published surface and the local facet may use different basins.",
+                "target": "assessment",
+                "tradeoff": "Resolve a smaller source gap before expanding the calculation set."
+              },
+              {
+                "authorization": "planning_only",
+                "blockers": [],
+                "category": "wait_for_external_input",
+                "effect": "Wait for an independent parameter and surface-site review.",
+                "gain": "Establish the applicability of the event mapping.",
+                "id": "await",
+                "limitation": "Review does not generate additional measurements.",
+                "objective": "Wait for an independent parameter and surface-site review.",
+                "requires": [],
+                "resource_estimate": null,
+                "risk": "A published surface and the local facet may use different basins.",
+                "target": "assessment",
+                "tradeoff": "Resolve a smaller source gap before expanding the calculation set."
+              }
+            ],
+            "because": [],
+            "critique": {
+              "alternative_explanation": "HCO may form and return to CO more often than it cleaves.",
+              "assumption": "Independent ensembles share an attempt frequency only in the exploratory comparison.",
+              "independent_work": "Preserve review of the separately bound local direct TS.",
+              "missing_or_conflicting": "Forward rates at a different H coverage leave the reverse competition unresolved.",
+              "necessity": "Record concrete missing quantities before requesting new DFT.",
+              "prerequisites": "Coordinate mapping, local spectator H and thermal reference must match."
+            },
+            "evidence_sha256": {},
+            "hypotheses": {
+              "identifiability": {
+                "about": "common_basis",
+                "contradicting": [],
+                "description": "A common reviewed rate and event basis can identify the dominant first-cleavage branch.",
+                "expects": "met",
+                "id": "identifiability",
+                "last_revision_reason": "Await directional prefactors, entropy and vacancy mapping.",
+                "scope": "assessment",
+                "status": "unresolved",
+                "supporting": [],
+                "unresolved": [
+                  "common_basis"
+                ]
+              }
+            },
+            "interpretation": "The requested three-way physical ranking remains open.",
+            "missing": [
+              "common_basis"
+            ],
+            "rationale": "The direct/HCO prediction changes with relative prefactors. Check the original inputs first.",
+            "selected": "recover",
+            "would_change": "A same-cell, same-coverage directional rate set and a reviewed physical event footprint."
+          },
+          "depends_on": [],
+          "evidence_basis": {},
+          "execution": null,
+          "fingerprint": "cfd83cba646ed11d05683840b574103ce223f7a17886b2bf1255fed5e46ae96b",
+          "identity": {
+            "conditions": {},
+            "evidence": {},
+            "method": "adaptive_planning",
+            "objective": "Review whether three pathway contributions are identifiable",
+            "scope": "Closed transient, no gas exchange; orchestration only"
+          },
+          "phase": "blocked",
+          "reconciliation_required": false,
+          "requirements": [
+            "common_basis"
+          ],
+          "stale_evidence": [],
+          "status": "blocked",
+          "superseded_by": null
+        }
+      },
+      "decision_details": null,
+      "new_version": 20,
+      "preserved_tasks": [
+        "atomistic",
+        "kinetics",
+        "mechanism",
+        "production"
+      ],
+      "previous_version": 19,
+      "reason": "Native export of the shared physical network failed. See scientific_decision.json SHA256 148e618f2742274c377f2a98b8c4894b21c0e8d15f6a4cf2fe97026cad9a5f45",
+      "superseded_tasks": [],
+      "triggering_evidence": {}
+    }
+  ],
+  "limitations": [
+    "Synthetic research planning only. Scientific qualification remains with the owning module."
+  ],
+  "open_questions": [
+    "A same-cell, same-coverage directional rate set and a reviewed physical event footprint."
+  ],
+  "plan_version": 20,
+  "project_sources": {},
+  "read_order": [],
+  "rejections": {},
+  "schema_version": 1,
+  "scope": "Closed transient, no gas exchange; orchestration only",
+  "session_id": "412e6069-ce3b-43fe-9e19-cbb9165c3997",
+  "status": "paused",
+  "tasks": {
+    "assessment": {
+      "calculation_id": null,
+      "depends_on": [],
+      "execution": null,
+      "fingerprint": "cfd83cba646ed11d05683840b574103ce223f7a17886b2bf1255fed5e46ae96b",
+      "identity": {
+        "conditions": {},
+        "evidence": {},
+        "method": "adaptive_planning",
+        "objective": "Review whether three pathway contributions are identifiable",
+        "scope": "Closed transient, no gas exchange; orchestration only"
+      },
+      "phase": "blocked",
+      "reconciliation_required": false,
+      "requirements": [
+        "common_basis"
+      ],
+      "superseded_by": null,
+      "status": "blocked",
+      "blocked_by": [],
+      "evidence_basis": {},
+      "stale_evidence": [],
+      "decision": {
+        "alternatives": [
+          {
+            "authorization": "planning_only",
+            "blockers": [],
+            "category": "acquire_additional_evidence",
+            "effect": "Recover the branch-resolved harmonic factors and matched basin identities.",
+            "gain": "Test reversal versus scission from HCO.",
+            "id": "recover",
+            "limitation": "Sources may not report the needed frequencies.",
+            "objective": "Recover the branch-resolved harmonic factors and matched basin identities.",
+            "requires": [],
+            "resource_estimate": null,
+            "risk": "A published surface and the local facet may use different basins.",
+            "target": "assessment",
+            "tradeoff": "Resolve a smaller source gap before expanding the calculation set."
+          },
+          {
+            "authorization": "planning_only",
+            "blockers": [],
+            "category": "wait_for_external_input",
+            "effect": "Wait for an independent parameter and surface-site review.",
+            "gain": "Establish the applicability of the event mapping.",
+            "id": "await",
+            "limitation": "Review does not generate additional measurements.",
+            "objective": "Wait for an independent parameter and surface-site review.",
+            "requires": [],
+            "resource_estimate": null,
+            "risk": "A published surface and the local facet may use different basins.",
+            "target": "assessment",
+            "tradeoff": "Resolve a smaller source gap before expanding the calculation set."
+          }
+        ],
+        "because": [],
+        "critique": {
+          "alternative_explanation": "HCO may form and return to CO more often than it cleaves.",
+          "assumption": "Independent ensembles share an attempt frequency only in the exploratory comparison.",
+          "independent_work": "Preserve review of the separately bound local direct TS.",
+          "missing_or_conflicting": "Forward rates at a different H coverage leave the reverse competition unresolved.",
+          "necessity": "Record concrete missing quantities before requesting new DFT.",
+          "prerequisites": "Coordinate mapping, local spectator H and thermal reference must match."
+        },
+        "evidence_sha256": {},
+        "hypotheses": {
+          "identifiability": {
+            "about": "common_basis",
+            "contradicting": [],
+            "description": "A common reviewed rate and event basis can identify the dominant first-cleavage branch.",
+            "expects": "met",
+            "id": "identifiability",
+            "last_revision_reason": "Await directional prefactors, entropy and vacancy mapping.",
+            "scope": "assessment",
+            "status": "unresolved",
+            "supporting": [],
+            "unresolved": [
+              "common_basis"
+            ]
+          }
+        },
+        "interpretation": "The requested three-way physical ranking remains open.",
+        "missing": [
+          "common_basis"
+        ],
+        "rationale": "The direct/HCO prediction changes with relative prefactors. Check the original inputs first.",
+        "selected": "recover",
+        "would_change": "A same-cell, same-coverage directional rate set and a reviewed physical event footprint."
+      }
+    },
+    "atomistic": {
+      "calculation_id": null,
+      "depends_on": [],
+      "execution": {
+        "authority": "operator_receipt",
+        "path": "D:\\SBQ123_fe110_literature_run\\atomistic_delegation\\run\\receipt.json",
+        "sha256": "e11969631ba5544f542aa95be7f3b09915f68ea65beb1e6dc0848008475d6508",
+        "source_id": "atomistic/28e98b28e56b841ecf3477b7984df7a868af5aa2100c95335a56ff7d192eecf1",
+        "status": "failed"
+      },
+      "fingerprint": "a909fbdcc81d2cf7b4eb69ec7a480759f00c0b986d18ab386948deede53b2b3a",
+      "identity": {
+        "conditions": {},
+        "evidence": {},
+        "method": "atomistic_strategy",
+        "objective": "Review reusable Fe(110) structures and missing calculations",
+        "scope": "Ferromagnetic Fe(110)"
+      },
+      "phase": "failed",
+      "reconciliation_required": false,
+      "requirements": [],
+      "superseded_by": null,
+      "status": "failed",
+      "blocked_by": [],
+      "evidence_basis": {},
+      "stale_evidence": []
+    },
+    "kinetics": {
+      "calculation_id": null,
+      "depends_on": [],
+      "execution": {
+        "authority": "operator_receipt",
+        "path": "D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\director\\kinetics-receipt.json",
+        "sha256": "947f52a0014e9d3edd567428486e6fa19c4552df07129c16836f2553e7ac0baf",
+        "source_id": "kinetics/verification.json@sha256:7dd60f10a4b20e0de3c54de0c11c60a4c6a1e8840ae7287dd6cadcbd095c78c0",
+        "status": "finished"
+      },
+      "fingerprint": "7ae3bf015d0b49518445363b61a4e242da6c4ffebe817846c8134f6cda3024cf",
+      "identity": {
+        "conditions": {},
+        "evidence": {},
+        "method": "kinetic_analysis",
+        "objective": "Test transient network using native adapters with available literature parameters",
+        "scope": "Ferromagnetic Fe(110)"
+      },
+      "phase": "completed",
+      "reconciliation_required": false,
+      "requirements": [],
+      "superseded_by": null,
+      "status": "completed",
+      "blocked_by": [],
+      "evidence_basis": {},
+      "stale_evidence": []
+    },
+    "mechanism": {
+      "calculation_id": null,
+      "depends_on": [],
+      "execution": {
+        "authority": "operator_receipt",
+        "path": "D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\director\\mechanism-receipt.json",
+        "sha256": "3080571beb996b8d273f78898c391d0a5c7d769277d250649b6a3bb6009d8b62",
+        "source_id": "literature/evidence.json@sha256:375d8fd5585b9f0a5aba52986163d5b5c4004ed11af3cb40caeaecda8676b1dd",
+        "status": "finished"
+      },
+      "fingerprint": "5989685b39cb6b83937926b95f2fbbacac2ca9fc29ed15b059112f991c455009",
+      "identity": {
+        "conditions": {},
+        "evidence": {},
+        "method": "literature_review",
+        "objective": "Extract Fe(110) rates with source-specific qualification",
+        "scope": "Ferromagnetic Fe(110)"
+      },
+      "phase": "completed",
+      "reconciliation_required": false,
+      "requirements": [],
+      "superseded_by": null,
+      "status": "completed",
+      "blocked_by": [],
+      "evidence_basis": {},
+      "stale_evidence": []
+    },
+    "production": {
+      "calculation_id": null,
+      "depends_on": [],
+      "execution": null,
+      "fingerprint": "333f5b88a5b36205a67599e013ac6952bef54c90cd9d62801299f4f52c5f446d",
+      "identity": {
+        "conditions": {},
+        "evidence": {},
+        "method": "approval_review",
+        "objective": "Review eventual missing Fe(110) production inputs",
+        "scope": "Ferromagnetic Fe(110)"
+      },
+      "phase": "awaiting_approval",
+      "reconciliation_required": false,
+      "requirements": [],
+      "superseded_by": null,
+      "status": "awaiting_approval",
+      "blocked_by": [],
+      "evidence_basis": {},
+      "stale_evidence": []
+    }
+  }
+}

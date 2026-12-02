@@ -1,0 +1,210 @@
+{
+  "status": "AWAITING_APPROVAL",
+  "execution_authorized": false,
+  "scope": "Prospective Fe(110) calculations for separate SBQ123 electronic/thermal records. No local energy enters a literature rate law.",
+  "model_reference": {
+    "file": "D:/SBQ123_Agent_v04_atomistic_review/delivery/final-live/run/result.json",
+    "json_pointer": "/spec",
+    "version": "CatalystModelSpec/1",
+    "source_sha256": "5c4f0c643e80d024395255d6e9b6ecbb9208861a16cecba053eccec006fca8b8",
+    "slab": "calculations/true_fe110_clean_20260629/results/job_9557161/CONTCAR",
+    "slab_sha256": "3337ad4e89a2719551035fadbd5082a60c12cafcadc14748d8b48a198379109d",
+    "qualification": "Relaxed top/short/long-bridge CO geometries reviewed for that purpose in D:/SBQ123_Agent_v041_qualification_review/delivery/demo/qualification.json",
+    "qualification_sha256": "fb8d2a051dee6b4386280554ea9d6897d83aabf8bf039e2f43c2143c33a3078d",
+    "limits": "No evidence that the magnetic slab or one precursor is the active phase or the stable working structure under all coverages. The supplied spec concerns CO only."
+  },
+  "method": {
+    "electronic": "PAW-PBE Fe45 ferromagnetic 3x3 five-layer bcc (110), ~15 angstrom vacuum, bottom 18 Fe fixed, Gamma 5x5x1, ENCUT 400 eV, ISPIN 2, MAGMOM 2.2 per Fe and 0 per H/C/O in actual POSCAR order. Check converged moments and competing magnetic basin for altered composition.",
+    "energy": "Retain reviewed branch fe110_converged_toten_sigma0p20_v1, final TOTEN ISMEAR=1, SIGMA=0.20 eV, ISYM=0, LDIPOL false, EDIFF=1e-5 eV, production force target 0.02 eV/A; monitor each force/mode/geometry independently.",
+    "binding": "PAW potential digest for Fe45,C,O only is d31ba5b0137a94cfad121c43da633fa92b56c5e4dd3bb0feab4052f7bbbe444e. Bind a new exact element-ordered digest when H is present; POTCAR.spec lists species only.",
+    "hessian": "Existing diagnostic partial Hessian IBRION=5, NFREE=2, POTIM=0.015 angstrom, EDIFF=1e-7 eV, SIGMA=0.10 eV. This stage supplies mode corrections. The 0.20 eV branch alone supplies formal electronic reaction differences.",
+    "comparison": "Take coverage per 9 ideal surface Fe on one exposed face of this slab. Direct trajectory has one CO equivalent and no H. A same-condition comparison with coadsorbed H requires matched CO/H counts and neighbor arrangement or a separately tested coverage transfer; discrete cell coverages may not represent arbitrary kinetic initial fractions."
+  },
+  "references": {
+    "workspace": "C:/Users/86177/Desktop/work",
+    "frozen_db_bytes_sha256": "258f4ce1a103971721c9c085eca07ac5fb1b2461fb61370fba1fc726eeaabd61",
+    "direct_contract": "calculations/fe110_co_dissociation_neb_20260718/diagnostics/formal_barrier_sigma0p20_20260807/formal_energy_contract.normalized.json",
+    "direct_contract_file_sha256": "55b7871da3fc3462f3a59aad1cbcbc0020b86c950a2bf42f5591a9a8a505a9c6",
+    "direct_atom_map_sha256": "c106ae99bf673f9aaf51a0ae6515a4af625bee66960393e3700e78ddc247f248",
+    "direct_grade": "fe110_co_dissociation_dimer9656664_mode6_grade_a_20260807",
+    "current_efg": "docs/01_METHOD_PROTOCOL.md",
+    "current_efg_sha256": "565636c2a8071b912d70d812ceca44ebb2693c1b110b6b0380ded557baaf26f3"
+  },
+  "tasks": [
+    {
+      "id": "actual-state-recovery",
+      "priority": 1,
+      "engine": "local retrieval and review",
+      "prerequisites": [],
+      "purpose": "Resolve which hydrogenated states already exist and select coverage-matched NEB basins.",
+      "criteria": [
+        "Retrieve historical CONTCAR/OUTCAR/POSCAR and calculate hashes. Registry has a remote URI but no hash or local path for those files at jobs 9606914, 9606915, 9606916, 9606917. Read-only SSH attempt failed before authentication (connection reset).",
+        "9606914/15/17 show historical technical convergence for formyl starts. 9606916 failed ionic convergence and has H migration warning. Classify C–H vs O–H from final mapped coordinates, not C-end/O-end orientation. Gas HCO 9606863 and COH 9606898 are distinct reference isomers and cannot supply slab endpoints.",
+        "Check same-cell CO+H pair, HCO, COH, CH+O, C+OH and spectator-H direct product against both existing and in-flight calculations. Isolated CH/O/C/OH energies do not replace coadsorbed basins."
+      ],
+      "cost": "Zero new force calls; first recover original jobs."
+    },
+    {
+      "id": "direct-vibrations",
+      "priority": 2,
+      "engine": "VASP partial Hessian",
+      "prerequisites": [
+        "verify local and in-flight duplicates",
+        "scope review of comparable active sets"
+      ],
+      "purpose": "Quantify uncertainty of direct-path reversible free energies in the no-H cell.",
+      "prepared": [
+        "direct_vfa/IS",
+        "direct_vfa/FS"
+      ],
+      "reuse": "Direct accepted electronic chain 9558184/9656664/9622455; retain TS VFA 9694935. Only stable-state drafts provided. Review low real modes, unexpected imaginary modes, reaction-coordinate exclusion and adsorbate-surface coupling; expand scope jointly across IS/TS/FS if needed.",
+      "cost": "Historical TS 9694935 ran 20,801.867 s on 32 ranks (~185 allocated rank-hours). Two C/O-only Hessians require 2 x 12 central displacements plus their reference force evaluations. At the same per-state wall cost, budget ~370 rank-hours total before any scope expansion. This is a planning estimate."
+    },
+    {
+      "id": "assisted-minima",
+      "priority": 2,
+      "engine": "adsorption geometry workflow, followed by VASP when approved",
+      "prerequisites": [
+        "actual-state-recovery",
+        "reviewed source motifs and Fe110 CO/H arrangement"
+      ],
+      "purpose": "Determine whether both H-bound isomers exist as local minima at the chosen coverage, and construct adjacent bound product states.",
+      "species": [
+        "CO* + H*",
+        "HCO* (C-H, C-O intact)",
+        "COH* (O-H, C-O intact)",
+        "CH* + O*",
+        "C* + OH*"
+      ],
+      "criteria": [
+        "For covalent intermediates record H ownership, C-O connectivity, donor/acceptor Fe sites, nearby spectators and active-layer constraints; reject migrated/duplicate states for the specified purpose.",
+        "If new adsorption motifs are required, apply the existing whitelist, evidence-gated AdsMind plan and distinct-binding-mode review. Co-adsorbed endpoints require a reviewed atom-by-atom correspondence and identical species counts and surface cells.",
+        "Estimate per-missing-relaxation cost from 9558184 and 9622455 (32 ranks; 7.20 h and 6.40 h respectively), about 205–230 rank-hours per similar relaxation. Number of new relaxations depends on reuse and distinct minima."
+      ],
+      "rendering": "Coordinate-specific decks deferred until recovered/deduplicated endpoint identity and placement are verified."
+    },
+    {
+      "id": "matched-direct",
+      "priority": 3,
+      "engine": "conditional local trajectory selection, VASP/VTST if warranted",
+      "prerequisites": [
+        "assisted-minima"
+      ],
+      "purpose": "Test whether a spectator H at the benchmark loading changes direct CO cleavage; compare against the same atom inventory used for assisted branches.",
+      "endpoints": [
+        "CO* + spectator H*",
+        "C* + O* + spectator H*"
+      ],
+      "criteria": [
+        "Measure local environment, relative placement, magnetic basin, site footprint and nearest empty sites. During path and saddle review verify the same H remains a spectator. A changed H binding path is a different event."
+      ]
+    },
+    {
+      "id": "assisted-saddles",
+      "priority": 3,
+      "engine": "existing NEB/CI-NEB or Dimer with VFA",
+      "prerequisites": [
+        "assisted-minima"
+      ],
+      "purpose": "Locate individually resolved hydrogen addition and cleavage saddles on each viable branch.",
+      "events": [
+        [
+          "CO* + H*",
+          "HCO*",
+          "form C–H, retain C–O"
+        ],
+        [
+          "HCO*",
+          "CH* + O*",
+          "break C–O, retain C–H"
+        ],
+        [
+          "CO* + H*",
+          "COH*",
+          "form O–H, retain C–O"
+        ],
+        [
+          "COH*",
+          "C* + OH*",
+          "break C–O, retain O–H"
+        ]
+      ],
+      "mapping": "Choose surface-equivalent lattice translation, preserve element identity/Fe index/mobility and map the same C, O and H through each endpoint pair. Inspect PBC unwrapping, bond changes, minimum contacts and reaction-specific vacancy. Bind endpoint SHA, zero-based mapping, compatibility and contract separately per event; direct C/O mapping cannot authorize these.",
+      "strategy": "Review a chemically guided waypoint, local IDPP and dist.pl/nebmovie.pl 0. Ordinary NEB force target 0.05 eV/A; refine candidate via validated CI/Dimer to 0.02 eV/A. Avoid direct product interpolation that moves isolated C/O through Fe. Use merged path or additional intermediate only if evidence indicates a separate elementary transformation.",
+      "cost": "Four possible saddle searches, scheduled one discriminating event at a time. For planning with five mobile images and n ionic updates, NEB entails ~5n image force evaluations per pathway, excluding endpoints. Direct Dimer reference 9656664 ran 73,679.878 s on 32 ranks (~655 rank-hours). Path lengths/convergence may differ. No fixed wall-time or allocation presumed.",
+      "selection": "If sensitivity ranks reversible addition as controlling, resolve that step first; if rankings are unconstrained, start with a viable common reactant and the saddle that separates HCO and COH predictions. A barrier for one step cannot establish the two-step branch."
+    },
+    {
+      "id": "assisted-thermal",
+      "priority": 4,
+      "engine": "VFA and existing thermochemistry",
+      "prerequisites": [
+        "assisted-saddles",
+        "matched endpoint spectra"
+      ],
+      "purpose": "Provide mutually consistent forward and reverse thermal rates and uncertainties for each accepted event.",
+      "criteria": [
+        "Use the same local active-set definition in IS/TS/FS; include C, O, H and any reviewed coupled neighbors; demonstrate minima and accepted single reaction-coordinate mode, check low-frequency treatment and scope sensitivity.",
+        "Read finite-difference files via scripts.thermochemistry; supply T, reference states, partition functions, uncertainty and source convention. Exclude exactly the validated unstable TS mode. Validate directions, rate units, reverse rates and detailed balance. Match kinetic H/CO loading and coverages explicitly."
+      ],
+      "cost": "For three active atoms, NFREE=2 gives 18 displaced force calls plus a reference per state. Deduplicate a shared state only when Hessian active set, branch, environment and geometry bind exactly. Size/cost grows by six displacements per newly active atom."
+    }
+  ],
+  "authority": "AWAITING_APPROVAL. No job ID assigned, no scheduler calls to submit. Scientific gates, accepted endpoint mapping, potential hashes, job deduplication, scope, budget and explicit hash-bound execution authority are prerequisites.",
+  "data_recovery": {
+    "jobs_and_remote_dirs": {
+      "9606914": "~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708/CHO_formyl_Cend/top",
+      "9606915": "~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708/CHO_formyl_Cend/hollow",
+      "9606916": "~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708/CHO_formyl_Oend/top",
+      "9606917": "~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708/CHO_formyl_Oend/hollow"
+    },
+    "bounded_remote_check": "ssh -o BatchMode=yes -o ConnectionAttempts=1 -o ConnectTimeout=8 sunboquan-codex 'cd ~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708 && sha256sum CHO_formyl_Cend/top/CONTCAR CHO_formyl_Cend/hollow/CONTCAR CHO_formyl_Oend/hollow/CONTCAR'",
+    "current_outcome": "Exit 1: kex_exchange_identification: read: Connection reset. Raw files unverified. No jobs submitted."
+  },
+  "director_delegation": {
+    "command": "delegate.py",
+    "session": "D:/SBQ123_fe110_literature_run/session.db",
+    "task": "atomistic",
+    "result": "D:/SBQ123_fe110_literature_run/atomistic_delegation/run/result.json",
+    "sha256": "28e98b28e56b841ecf3477b7984df7a868af5aa2100c95335a56ff7d192eecf1",
+    "turns_sha256": "7868ed8b67a441b57ff038708fccea535bd70183a5f65e622b6ed00ceda3329f",
+    "backend": "scripted host replay of two explicit read/request messages",
+    "result_status": "authorization_required",
+    "scientific_status": "unqualified",
+    "task_lifecycle": "failed per existing host close semantics for non-completed return"
+  },
+  "resume_after_owner_review_powershell": [
+    "Set-Location C:/Users/86177/Desktop/work",
+    "& C:/Anaconda/python.exe -B D:/sbq32-fe110-literature-transient/research/fe110_transient/atomistic/prepare_vfa.py . (Join-Path $env:TEMP ('fe110-vfa-'+[guid]::NewGuid()))",
+    "& C:/Anaconda/python.exe -B -m scripts.thermochemistry parse calculations/fe110_co_dissociation_neb_20260718/diagnostics/vfa_diagnostic_from_dimer9656664_co_only_20260805/OUTCAR calculations/fe110_co_dissociation_neb_20260718/diagnostics/vfa_diagnostic_from_dimer9656664_co_only_20260805/POSCAR",
+    "ssh -o BatchMode=yes -o ConnectionAttempts=1 -o ConnectTimeout=8 sunboquan-codex 'cd ~/sbq/Fe110/adsorption/pilot_oxygenated_main_20260708 && sha256sum CHO_formyl_Cend/top/CONTCAR CHO_formyl_Cend/hollow/CONTCAR CHO_formyl_Oend/hollow/CONTCAR'"
+  ],
+  "post_endpoint_plan_command_template": "After the approving owner provides mapped qualifying files and reviewed reaction contract for the named elementary event: python -B -m scripts.ts_strategy_engine.cli plan --is IS --fs FS --contract reaction.yaml --workdir PLAN (PLAN must be new). Substitution requires actual reviewed hashes. Path generation and submission remain separate.",
+  "verified_this_run": {
+    "replay": "Eight draft files and validation.json byte-identical to independent regeneration in D:/SBQ123_fe110_literature_run/vfa_replay_lf",
+    "unit_tests": "D:/SBQ123_fe110_literature_run/atomistic-tests.xml",
+    "unit_test_counts": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 68
+    },
+    "ts_mode_parse": {
+      "mode_count": 6,
+      "expected_cartesian_modes": 6,
+      "imaginary_indices_one_based": [
+        6
+      ],
+      "frequencies_cm1": [
+        659.668045,
+        466.800219,
+        353.097064,
+        327.583714,
+        303.286969,
+        -537.451689
+      ],
+      "validation_status": "unreviewed"
+    },
+    "ruff": "passed on delegate.py and prepare_vfa.py"
+  }
+}

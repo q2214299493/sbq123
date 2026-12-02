@@ -1,0 +1,33 @@
+{
+  "network_version": "33efb01128eefade3606a7434ee43e12514e848cc108e87904ca52d44bbc8fda",
+  "dataset_version": "15be40bec83c836dd4b4b8038b9ef51f427ce976c85525e93cf646313d629046",
+  "owner_root": "C:\\Users\\86177\\Desktop\\work",
+  "owner_head": "233d5a6c589560094a0e942b6d48708b1fd5a847",
+  "native_binaries": {
+    "D:/CATKINAS.p": "2b70a3511a19065f843b65d8601874700dd792e8d31d620046ef3805df399ff0",
+    "D:/BaiduNetdiskDownload/bin/matlab.exe": "6dc32276086121e44edf4846f033066ba5b0fae9bad002d8917a411e0a59afa9",
+    "D:/Zacros4.0/bin/Zacros.exe": "84a8f88d6df633eeea9eeac8aa9227237cdf2564a4dc72e0cab8a18c4ce119d2"
+  },
+  "module_sha256": {
+    "scripts/reaction_network/builder.py": "da0a01e927c5bee48502f9608a66b12a19f0073453f8bb6bde20becdc8896073",
+    "scripts/kinetic_parameters/engine.py": "26fb578036f86faed1eadb22ae8ea2b969c17e06921aa038380751c8c861c5d9",
+    "scripts/kinetic_parameters/export.py": "e273c3af1ab723544a58af2070e07e71c7eed336047dadf6b1f3fac4fb88e573",
+    "scripts/baseline_mkm/network_mapping.py": "a38d218fb4f0d172a680995acb80cb4aef1397bfe108460bcf3b831d7f984802",
+    "scripts/native_model.py": "6485c51450401cf1c41e5db235967df1e6ece84abf7c5a0adcd40867af19a6f9",
+    "scripts/surface_kmc/native.py": "d36c3136ec49fa74170f6b6663607077b5b05ef0f790000963b5f73de97d4e9f"
+  },
+  "native_exports": {
+    "catkinas": {
+      "status": "blocked",
+      "message": "Kinetic dataset is blocked for export",
+      "native_files": [],
+      "solver_invoked": false
+    },
+    "zacros": {
+      "status": "blocked",
+      "message": "Kinetic dataset is blocked for export",
+      "native_files": [],
+      "solver_invoked": false
+    }
+  }
+}

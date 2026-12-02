@@ -1,0 +1,39 @@
+{
+  "catkinas": {
+    "readback": {
+      "equation_count": 5,
+      "correction_switches": [
+        0,
+        -2,
+        0
+      ],
+      "coefficients_round_trip": true
+    },
+    "files": {
+      "INPUT_phase25.m": "e2b690a119f71fb97784bfc82b8f3b2948c21b91125e579d6c429a57c39faf4b"
+    }
+  },
+  "zacros": {
+    "readback": {
+      "step_count": 10,
+      "species_and_dentates_round_trip": true,
+      "coefficients_round_trip": true
+    },
+    "files": {
+      "simulation_input.dat": "a89f9faa5da537194f3f7a0f51331809064cb12ecffcbd8f67f251c59741c92c",
+      "lattice_input.dat": "d69bf8cd2f9830f09a824d996348f2b6754c0c9e673218371fed515f3c6fbaf7",
+      "mechanism_input.dat": "814bd740982981a7c50a1fea2af7bd7d2a6b9305800e1a5932f6a6af9511d8f8",
+      "energetics_input.dat": "9d41a8deb3ce77f64fb42d3875985291c28445b77db271c5117b10c454abac27",
+      "state_input.dat": "9c79926de222d9b1116ac8a3ad06d694c29d9f5ae7b6bdd41bf4e703297828b6"
+    }
+  },
+  "source_profile_sha256": "76487d1e1a014df629430ffb795fbc5bccc4b42517b03a5309c76739949744fe",
+  "scope": "proposal for a dimensionless independent-patch model",
+  "native_binary_executed": false,
+  "qualified_Fe_dataset": false,
+  "limitations": [
+    "The lattice spacing is a numerical placeholder without physical length interpretation.",
+    "All rates are relative to forward formyl formation; the solver clock has no seconds calibration.",
+    "Numeric apparent CATKINAS inputs reproduce reduced coefficients, not Gibbs observations."
+  ]
+}

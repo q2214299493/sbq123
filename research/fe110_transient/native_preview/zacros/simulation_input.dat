@@ -1,0 +1,15 @@
+random_seed 21173
+temperature 6.00000000000000000e+02
+pressure 0.00000000000000000e+00
+n_gas_species 0
+n_surf_species 6
+surf_specs_names CHplusOplus3H* COHplus3H* COplus4H* CplusOHplus3H* CplusOplus4H* HCOplus3H*
+surf_specs_dent 1 1 1 1 1 1
+snapshots off
+process_statistics on event 1
+species_numbers on event 1
+max_steps 100000
+max_time 3.0
+wall_time 30
+no_restart
+finish

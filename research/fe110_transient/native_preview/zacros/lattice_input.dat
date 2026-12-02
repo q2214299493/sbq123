@@ -1,0 +1,16 @@
+lattice periodic_cell
+cell_vectors
+1.00000000000000000e+00 0.00000000000000000e+00
+0.00000000000000000e+00 1.00000000000000000e+00
+repeat_cell 8 8
+n_site_types 1
+site_type_names Patch
+n_cell_sites 1
+site_types Patch
+site_coordinates
+0.00000000000000000e+00 0.00000000000000000e+00
+neighboring_structure
+1-1 east
+1-1 north
+end_neighboring_structure
+end_lattice

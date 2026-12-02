@@ -1,0 +1,382 @@
+{
+  "format": "network-definition/1",
+  "projects": [
+    {
+      "project_id": "fe110-literature-transient"
+    }
+  ],
+  "materials": [
+    {
+      "project_id": "fe110-literature-transient",
+      "material_id": "Fe"
+    }
+  ],
+  "phases": [
+    {
+      "material_id": "Fe",
+      "phase_id": "alpha-Fe"
+    }
+  ],
+  "surfaces": [
+    {
+      "surface_id": "Fe110",
+      "phase_id": "alpha-Fe",
+      "miller_indices": [
+        1,
+        1,
+        0
+      ]
+    }
+  ],
+  "sites": [
+    {
+      "site_id": "effective-slot",
+      "surface_id": "Fe110",
+      "site_type": "effective"
+    }
+  ],
+  "species": [
+    {
+      "species_id": "CO",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "C": 1,
+        "O": 1
+      },
+      "configuration_id": "CO",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "C",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "C": 1
+      },
+      "configuration_id": "C",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "O",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "O": 1
+      },
+      "configuration_id": "O",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "H",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "H": 1
+      },
+      "configuration_id": "H",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "HCO",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "H": 1,
+        "C": 1,
+        "O": 1
+      },
+      "configuration_id": "HCO",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "COH",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "C": 1,
+        "O": 1,
+        "H": 1
+      },
+      "configuration_id": "COH",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "CH",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "C": 1,
+        "H": 1
+      },
+      "configuration_id": "CH",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    },
+    {
+      "species_id": "OH",
+      "phase": "surface",
+      "material_ids": [
+        "Fe"
+      ],
+      "composition": {
+        "O": 1,
+        "H": 1
+      },
+      "configuration_id": "OH",
+      "charge": 0,
+      "site_occupancy": {
+        "effective-slot": 1
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null
+    }
+  ],
+  "reactions": [
+    {
+      "reaction_id": "A",
+      "reaction_type": "c_o_cleavage",
+      "reactants": {
+        "CO": 1
+      },
+      "products": {
+        "C": 1,
+        "O": 1
+      },
+      "reversible": true,
+      "sites_consumed": {
+        "effective-slot": 1
+      },
+      "sites_released": {},
+      "required_sites": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "published_relative_energy_profile": {
+        "pathway": "A",
+        "initial": "CO_4H",
+        "transition": "TS1",
+        "final": "C_O_4H",
+        "forward_eV": 1.47,
+        "reverse_eV": 2.14,
+        "reaction_eV": -0.67,
+        "doi": "10.1016/j.jcat.2019.03.007",
+        "locator": "Supporting Information p S18, Fig S4, profile labeled Fe(110); word/document.xml rId17. Table S4 p S10 reports unsigned direct Er 0.68 eV while profile lowers the products by 0.67 eV; retained separately.",
+        "source_sha256": "d92d66a21e3725485c6406f6728535a9a3332e8421299c6e97a74ae7afedbf83",
+        "energy_type": "Relative stationary-point potential energy as plotted, with publication default ZPE correction per main text §2, except where noted. Finite-T activation Gibbs energies are unavailable."
+      }
+    },
+    {
+      "reaction_id": "B1",
+      "reaction_type": "hydrogenation",
+      "reactants": {
+        "CO": 1,
+        "H": 1
+      },
+      "products": {
+        "HCO": 1
+      },
+      "reversible": true,
+      "sites_consumed": {},
+      "sites_released": {
+        "effective-slot": 1
+      },
+      "required_sites": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "published_relative_energy_profile": {
+        "pathway": "B1",
+        "initial": "CO_4H",
+        "transition": "TS6",
+        "final": "HCO_3H",
+        "forward_eV": 1.28,
+        "reverse_eV": 0.32,
+        "reaction_eV": 0.96,
+        "doi": "10.1016/j.jcat.2019.03.007",
+        "locator": "Supporting Information p S18, Fig S4, profile labeled Fe(110); word/document.xml rId17. Table S4 p S10 reports unsigned direct Er 0.68 eV while profile lowers the products by 0.67 eV; retained separately.",
+        "source_sha256": "d92d66a21e3725485c6406f6728535a9a3332e8421299c6e97a74ae7afedbf83",
+        "energy_type": "Relative stationary-point potential energy as plotted, with publication default ZPE correction per main text §2, except where noted. Finite-T activation Gibbs energies are unavailable."
+      }
+    },
+    {
+      "reaction_id": "B2",
+      "reaction_type": "c_o_cleavage",
+      "reactants": {
+        "HCO": 1
+      },
+      "products": {
+        "CH": 1,
+        "O": 1
+      },
+      "reversible": true,
+      "sites_consumed": {
+        "effective-slot": 1
+      },
+      "sites_released": {},
+      "required_sites": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "published_relative_energy_profile": {
+        "pathway": "B2",
+        "initial": "HCO_3H",
+        "transition": "TS7",
+        "final": "CH_O_3H",
+        "forward_eV": 0.63,
+        "reverse_eV": 1.71,
+        "reaction_eV": -1.08,
+        "doi": "10.1016/j.jcat.2019.03.007",
+        "locator": "Supporting Information p S18, Fig S4, profile labeled Fe(110); word/document.xml rId17. Table S4 p S10 reports unsigned direct Er 0.68 eV while profile lowers the products by 0.67 eV; retained separately.",
+        "source_sha256": "d92d66a21e3725485c6406f6728535a9a3332e8421299c6e97a74ae7afedbf83",
+        "energy_type": "Relative stationary-point potential energy as plotted, with publication default ZPE correction per main text §2, except where noted. Finite-T activation Gibbs energies are unavailable."
+      }
+    },
+    {
+      "reaction_id": "C1",
+      "reaction_type": "hydrogenation",
+      "reactants": {
+        "CO": 1,
+        "H": 1
+      },
+      "products": {
+        "COH": 1
+      },
+      "reversible": true,
+      "sites_consumed": {},
+      "sites_released": {
+        "effective-slot": 1
+      },
+      "required_sites": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "published_relative_energy_profile": {
+        "pathway": "C1",
+        "initial": "CO_4H",
+        "transition": "TS8",
+        "final": "COH_3H",
+        "forward_eV": 3.01,
+        "reverse_eV": 2.11,
+        "reaction_eV": 0.9,
+        "doi": "10.1016/j.jcat.2019.03.007",
+        "locator": "Supporting Information p S18, Fig S4, profile labeled Fe(110); word/document.xml rId17. Table S4 p S10 reports unsigned direct Er 0.68 eV while profile lowers the products by 0.67 eV; retained separately.",
+        "source_sha256": "d92d66a21e3725485c6406f6728535a9a3332e8421299c6e97a74ae7afedbf83",
+        "energy_type": "Relative stationary-point potential energy as plotted, with publication default ZPE correction per main text §2, except where noted. Finite-T activation Gibbs energies are unavailable."
+      }
+    },
+    {
+      "reaction_id": "C2",
+      "reaction_type": "c_o_cleavage",
+      "reactants": {
+        "COH": 1
+      },
+      "products": {
+        "C": 1,
+        "OH": 1
+      },
+      "reversible": true,
+      "sites_consumed": {
+        "effective-slot": 1
+      },
+      "sites_released": {},
+      "required_sites": {
+        "effective-slot": 2
+      },
+      "surface_ids": [
+        "Fe110"
+      ],
+      "interface_id": null,
+      "published_relative_energy_profile": {
+        "pathway": "C2",
+        "initial": "COH_3H",
+        "transition": "TS9",
+        "final": "C_OH_3H",
+        "forward_eV": 1.23,
+        "reverse_eV": 2.19,
+        "reaction_eV": -0.96,
+        "doi": "10.1016/j.jcat.2019.03.007",
+        "locator": "Supporting Information p S18, Fig S4, profile labeled Fe(110); word/document.xml rId17. Table S4 p S10 reports unsigned direct Er 0.68 eV while profile lowers the products by 0.67 eV; retained separately.",
+        "source_sha256": "d92d66a21e3725485c6406f6728535a9a3332e8421299c6e97a74ae7afedbf83",
+        "energy_type": "Relative stationary-point potential energy as plotted, with publication default ZPE correction per main text §2, except where noted. Finite-T activation Gibbs energies are unavailable."
+      }
+    }
+  ],
+  "model_scope": "Assumed single-slot atom/site bookkeeping. No experimental lattice or transferable Fe footprint implied. Figures with fixed spectators specify local environments. No gas feed or oxygen-removal cycle."
+}

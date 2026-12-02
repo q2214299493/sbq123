@@ -1,0 +1,53 @@
+{
+  "scope": "Conditional hypotheses for initially dosed bcc Fe(110); chemical hypotheses remain open.",
+  "hypotheses": [
+    {
+      "path": "A",
+      "claim": "Direct CO scission gives the largest fraction of first cleavages.",
+      "mechanistic_status": "unresolved",
+      "model_support": [
+        "Yin/S4 equal-prefactor scenario"
+      ],
+      "counterevidence": [
+        "HCO branch overtakes A for B prefactor multiplier >10.21023, an alternative parameterization, not a measurement."
+      ]
+    },
+    {
+      "path": "B",
+      "claim": "H-assisted first scission proceeds predominantly through formyl.",
+      "mechanistic_status": "unresolved",
+      "model_support": [
+        "Published Gong formyl rates on CO+2H permit a conditional forward transient."
+      ],
+      "counterevidence": [
+        "Yin/S4 4H profile has fast calculated return from HCO in the common-prefactor scenario."
+      ]
+    },
+    {
+      "path": "C",
+      "claim": "COH materially contributes to first scission.",
+      "mechanistic_status": "unresolved",
+      "model_support": [
+        "Yin/S4 locates both stationary paths through COH."
+      ],
+      "counterevidence": [
+        "3.01 eV formation barrier in the Yin/S4 slab, strongly suppressed in tested reference."
+      ]
+    }
+  ],
+  "gate": {
+    "qualified_native_physical_dataset": "blocked",
+    "native_input_preview": "readback_only",
+    "next": "Verify matched vibrational/entropic data and eligible site patterns",
+    "physical_calculations": "AWAITING_APPROVAL"
+  },
+  "artifacts": {
+    "literature/evidence.json": "375d8fd5585b9f0a5aba52986163d5b5c4004ed11af3cb40caeaecda8676b1dd",
+    "director/yin_profile.json": "76487d1e1a014df629430ffb795fbc5bccc4b42517b03a5309c76739949744fe",
+    "kinetics/verification.json": "7dd60f10a4b20e0de3c54de0c11c60a4c6a1e8840ae7287dd6cadcbd095c78c0",
+    "kinetics/observables/summary.json": "8655d8b634808fd291eb2e65933302c03d8c3b22adb024a3148a32480201d195",
+    "atomistic/preparation.json": "386e5764d1b92d66884af6aa5f4e9c2e10e6a13fd97c889b341013b9e50188de",
+    "kinetics/gates/native-gates.json": "576aee13ba55cfc461bd661c1f19a87ce494787f5538dcecbb831190a8cd5aeb",
+    "native_preview/readback.json": "cb4d12b1d16d547865e729ec74a849ed2fd62ee46dc7e908c8fb0f8ede2831cf"
+  }
+}

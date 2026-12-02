@@ -1,0 +1,53 @@
+{
+  "package_status": "AWAITING_APPROVAL",
+  "units": {
+    "length": "angstrom"
+  },
+  "energy_chain_sha256": "9fa49b0b3dffc481154b13d835502e77a3f27e64a4d7d43f9ca3ee0e530753c2",
+  "partial_hessian_profile_sha256": "d64423eba9d40f864246d14689806a27b490715f2ade92bd7c6691403d93b82a",
+  "reused_TS_VFA_job": "9694935",
+  "raw_TS_OUTCAR_sha256": "c3b12bc0b11dcd225ce162950511aa6e23d2b54169b4d754fa7be661a8959210",
+  "outputs": {
+    "IS": {
+      "source": "calculations/fe110_co_dissociation_neb_20260718/diagnostics/formal_barrier_sigma0p20_20260807/IS_job9558184/CONTCAR",
+      "source_sha256": "6ed0dcc7bc57e30bce0eca23a94e6b8823dfc543a6bc943dccffcda531daadbf",
+      "energy_OUTCAR_sha256": "9ca16866cddebb793c7d790c07b55c2017e43b8fe86a7268c8b711a57eb57b94",
+      "job": "9558184",
+      "zero_based_active": [
+        45,
+        46
+      ],
+      "reference_potcar_digest": "d31ba5b0137a94cfad121c43da633fa92b56c5e4dd3bb0feab4052f7bbbe444e",
+      "files": {
+        "INCAR": "7aa8a61352e4aec1f8b058aea89b746a4a096d65d4ff72fdc5d1732e3cc0ed81",
+        "KPOINTS": "96e716f7d940b3c4e45534fb8f7b5c09712eef3defc603302142bfebc1ff444e",
+        "POSCAR": "f081caa80f6632266b6357839f8792b9bb0af06996b6ce3d925a4ea69e463872",
+        "potential_species.txt": "82f9cf06724caaa8799b98a7019c1f2b2339e0e444665682b526c3ff99bc7ffe"
+      }
+    },
+    "FS": {
+      "source": "calculations/fe110_co_dissociation_neb_20260718/diagnostics/formal_barrier_sigma0p20_20260807/FS_job9622455/CONTCAR",
+      "source_sha256": "08ab46f9210e7f2e810eacaa0481c8e1ad3bbf64fc729f21fd66f5ef6ef88d6a",
+      "energy_OUTCAR_sha256": "df5025b3118302d5ad6ae4d4cc465aab173f1e3870995ef5a8f6622a2af10462",
+      "job": "9622455",
+      "zero_based_active": [
+        45,
+        46
+      ],
+      "reference_potcar_digest": "d31ba5b0137a94cfad121c43da633fa92b56c5e4dd3bb0feab4052f7bbbe444e",
+      "files": {
+        "INCAR": "7aa8a61352e4aec1f8b058aea89b746a4a096d65d4ff72fdc5d1732e3cc0ed81",
+        "KPOINTS": "96e716f7d940b3c4e45534fb8f7b5c09712eef3defc603302142bfebc1ff444e",
+        "POSCAR": "4bc8286020039ce1bcc282a696673492224d43369cb88873adb51f42ad76a145",
+        "potential_species.txt": "82f9cf06724caaa8799b98a7019c1f2b2339e0e444665682b526c3ff99bc7ffe"
+      }
+    }
+  },
+  "TS": {
+    "active_indices_zero_based": [
+      45,
+      46
+    ],
+    "scope_convergence": "unconfirmed for thermochemistry"
+  }
+}

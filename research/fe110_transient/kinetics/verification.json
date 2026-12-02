@@ -1,0 +1,53 @@
+{
+  "formal_gate_replay": {
+    "command": "C:/Anaconda/python.exe -B formal_gates.py --owner C:/Users/86177/Desktop/work --out gates",
+    "cwd": "research/fe110_transient/kinetics",
+    "exit_code": 0
+  },
+  "physical_catkinas_cli": {
+    "command": "C:/Anaconda/python.exe -B -m scripts.baseline_mkm.network_mapping \"D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\kinetics/gates/network.json\" --dataset \"D:\\sbq32-fe110-literature-transient\\research\\fe110_transient\\kinetics/gates/shared-native-dataset.json\" --report \"D:\\SBQ123_fe110_literature_run/physical-catkinas-mapping.json\"",
+    "cwd": "C:/Users/86177/Desktop/work",
+    "exit_code": 2,
+    "reason": "blocked physical model, maps no equations within accepted native scope"
+  },
+  "deterministic_stochastic_reference": {
+    "command": "C:/Anaconda/python.exe -B transient.py --out observables",
+    "cwd": "research/fe110_transient/kinetics",
+    "exit_code": 0
+  },
+  "ruff": {
+    "command": "ruff check --no-cache formal_gates.py transient.py",
+    "exit_code": 0
+  },
+  "workstation_adapter_regression": {
+    "command": "C:/Anaconda/python.exe -B -m pytest -o addopts= -q -p no:cacheprovider tests/test_native_model.py tests/test_catkinas_network_mapping.py tests/test_zacros_multiphase_mapping_audit.py --junitxml=D:/SBQ123_fe110_literature_run/adapter-regression.xml",
+    "cwd": "C:/Users/86177/Desktop/work",
+    "exit_code": 0,
+    "summary": {
+      "tests": "59",
+      "skipped": "0",
+      "errors": "0",
+      "failures": "0"
+    },
+    "report_path": "D:\\SBQ123_fe110_literature_run\\adapter-regression.xml",
+    "report_sha256": "6daba0abc4de4580d8aca4d74462a6ac2529cab705e9f48564aa8f276c35a77d"
+  },
+  "hashes": {
+    "formal_gates.py": "41bae3308c564548ecdecbd9550821db7e40f5c89e024a5f55d56475493fdfc3",
+    "transient.py": "f08aee425479657becb901f6660230baef07ab3f88545005f827a857c86e03e7",
+    "model-input.json": "b71b2c0e9a50bab8832d4769b192758e2699fa9d0b406f18fff3cc805f76048f",
+    "observables/gong-forward.csv": "fb42b08dbb05eb2d63eda6c47677a853c40152371a0b902e291d6d976218487f",
+    "observables/gong-independent-samples.csv": "9af40690dcdaa4490e197808ed8f6d74c00e0bbd8df6ff610a394764cce92f2a",
+    "observables/gong-size-window.csv": "49f2b2b542132844bf14193400e4a50aa3cb68a8e5291d58eae69c1e89e605c4",
+    "observables/summary.json": "8655d8b634808fd291eb2e65933302c03d8c3b22adb024a3148a32480201d195",
+    "observables/transient.png": "696cc3b55dcc47da10ce644782081ebc9ac5d577d52b9ca05e1511fbc2f4a384",
+    "observables/yin-first-cleavage-sensitivity.csv": "9cbd866bfd6cb9d61cc10d26b74ceed39f1ad2d2121342c99f4ac9b78aefc1ed",
+    "observables/yin-prefactor-sensitivity.csv": "3a154c575963eae90709c7d12749e2ab92458e0ef068ecb7fdff241f622e017c",
+    "observables/yin-reversible.csv": "593dc1e01003a9620c33975431441bcf21d805a5de7f94d6168f47b18bc9ca61",
+    "gates/catkinas-mapping.json": "3a2f4fcffdbd640d62a8e465508ffa9015d173f163ec4ae3dcff70aef2c7dcf8",
+    "gates/native-gates.json": "576aee13ba55cfc461bd661c1f19a87ce494787f5538dcecbb831190a8cd5aeb",
+    "gates/network-definition.json": "e2998a42a62745453c21273b5cce8501ffc473a56ebdf8aabd6f3e1eec89835e",
+    "gates/network.json": "ad3b7c5920f3174242fac4d8f78c4616e14fcfbb7d1144039bc61f4bf7de30c6",
+    "gates/shared-native-dataset.json": "7a7d9ea20c6748ef1d38c650db846258e62bce44f2eec5b1a5d0c7d2dea5c384"
+  }
+}

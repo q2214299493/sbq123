@@ -1,0 +1,58 @@
+{
+  "type": "decision",
+  "changes": {
+    "assessment": {
+      "interpretation": "The requested three-way physical ranking remains open.",
+      "because": [],
+      "missing": [
+        "common_basis"
+      ],
+      "hypotheses": [
+        {
+          "id": "identifiability",
+          "description": "A common reviewed rate and event basis can identify the dominant first-cleavage branch.",
+          "about": "common_basis",
+          "expects": "met",
+          "reason": "Await directional prefactors, entropy and vacancy mapping."
+        }
+      ],
+      "alternatives": [
+        {
+          "id": "recover",
+          "category": "acquire_additional_evidence",
+          "objective": "Recover the branch-resolved harmonic factors and matched basin identities.",
+          "requires": [],
+          "gain": "Test reversal versus scission from HCO.",
+          "limitation": "Sources may not report the needed frequencies.",
+          "risk": "A published surface and the local facet may use different basins.",
+          "authorization": "planning_only",
+          "effect": "Recover the branch-resolved harmonic factors and matched basin identities.",
+          "tradeoff": "Resolve a smaller source gap before expanding the calculation set."
+        },
+        {
+          "id": "await",
+          "category": "wait_for_external_input",
+          "objective": "Wait for an independent parameter and surface-site review.",
+          "requires": [],
+          "gain": "Establish the applicability of the event mapping.",
+          "limitation": "Review does not generate additional measurements.",
+          "risk": "A published surface and the local facet may use different basins.",
+          "authorization": "planning_only",
+          "effect": "Wait for an independent parameter and surface-site review.",
+          "tradeoff": "Resolve a smaller source gap before expanding the calculation set."
+        }
+      ],
+      "selected": "recover",
+      "rationale": "The direct/HCO prediction changes with relative prefactors. Check the original inputs first.",
+      "would_change": "A same-cell, same-coverage directional rate set and a reviewed physical event footprint.",
+      "critique": {
+        "alternative_explanation": "HCO may form and return to CO more often than it cleaves.",
+        "missing_or_conflicting": "Forward rates at a different H coverage leave the reverse competition unresolved.",
+        "assumption": "Independent ensembles share an attempt frequency only in the exploratory comparison.",
+        "prerequisites": "Coordinate mapping, local spectator H and thermal reference must match.",
+        "necessity": "Record concrete missing quantities before requesting new DFT.",
+        "independent_work": "Preserve review of the separately bound local direct TS."
+      }
+    }
+  }
+}

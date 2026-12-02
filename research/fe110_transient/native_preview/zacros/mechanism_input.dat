@@ -1,0 +1,102 @@
+mechanism
+step r1_forward
+sites 1
+site_types Patch
+initial
+1 COplus4H* 1
+final
+1 CplusOplus4H* 1
+pre_expon 2.53553868672838634e-02
+activ_eng 0.00000000000000000e+00
+end_step
+step r2_reverse
+sites 1
+site_types Patch
+initial
+1 CplusOplus4H* 1
+final
+1 COplus4H* 1
+pre_expon 5.97472518766689322e-08
+activ_eng 0.00000000000000000e+00
+end_step
+step r3_forward
+sites 1
+site_types Patch
+initial
+1 COplus4H* 1
+final
+1 HCOplus3H* 1
+pre_expon 1.00000000000000000e+00
+activ_eng 0.00000000000000000e+00
+end_step
+step r4_reverse
+sites 1
+site_types Patch
+initial
+1 HCOplus3H* 1
+final
+1 COplus4H* 1
+pre_expon 1.15783079541763663e+08
+activ_eng 0.00000000000000000e+00
+end_step
+step r5_forward
+sites 1
+site_types Patch
+initial
+1 HCOplus3H* 1
+final
+1 CHplusOplus3H* 1
+pre_expon 2.88243618277508242e+05
+activ_eng 0.00000000000000000e+00
+end_step
+step r6_reverse
+sites 1
+site_types Patch
+initial
+1 CHplusOplus3H* 1
+final
+1 HCOplus3H* 1
+pre_expon 2.44432509860429857e-04
+activ_eng 0.00000000000000000e+00
+end_step
+step r7_forward
+sites 1
+site_types Patch
+initial
+1 COplus4H* 1
+final
+1 COHplus3H* 1
+pre_expon 2.94197898123667626e-15
+activ_eng 0.00000000000000000e+00
+end_step
+step r8_reverse
+sites 1
+site_types Patch
+initial
+1 COHplus3H* 1
+final
+1 COplus4H* 1
+pre_expon 1.06734997344690024e-07
+activ_eng 0.00000000000000000e+00
+end_step
+step r9_forward
+sites 1
+site_types Patch
+initial
+1 COHplus3H* 1
+final
+1 CplusOHplus3H* 1
+pre_expon 2.63015604412327164e+00
+activ_eng 0.00000000000000000e+00
+end_step
+step r10_reverse
+sites 1
+site_types Patch
+initial
+1 CplusOHplus3H* 1
+final
+1 COHplus3H* 1
+pre_expon 2.27162384567129880e-08
+activ_eng 0.00000000000000000e+00
+end_step
+end_mechanism
