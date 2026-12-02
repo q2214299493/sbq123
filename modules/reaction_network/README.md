@@ -47,12 +47,37 @@ branches from a finite inventory. The JSON request has four fields:
   (`forward` or `reverse`), and `observable`.
 
 The CLI first builds the usual source-bound snapshot and applies its existing
-validation. The review traces directions that consume the focus species, then
-follows allowed inventory updates until a declared completion event or a
-return to the initial inventory. Reports identify terminals, unknown vacancy
-changes, and branches that reach the search limit. Completion labels describe
-the requested observation and require scientific review. The result is
-reachability for the supplied graph and counts. It carries no probabilities,
-spatial assignments, atom lineage, scientific acceptance or execution
-permission. A branch with no modeled completion is a reason to inspect
-missing chemistry or model scope.
+validation. A focus direction that cannot start in the declared inventory is
+checked after bounded preparatory transitions. These transitions can supply the
+direction's required species or vacancies, or supply one of those suppliers.
+Directions that already have their prerequisites start from the declared
+inventory. Preparatory paths stop when the focus direction becomes available.
+
+A branch directly completes an explicitly marked first event. Later marked
+events count for the branch only when their net consumption requires stock
+created by the branch. The review uses available background stock first.
+Stocks that restore the first event's original deficit do not carry the
+branch dependency into a later excursion. A marked event that uses only
+background stock ends that path and appears under
+`unattributed_completion_events`. The report preserves separate reachability
+of an exact return to the request's initial inventory and to the inventory
+where the focus direction started.
+
+Directions are processed by reaction ID and direction. The state budget bounds
+admitted inventories and causality states. Admitted states are processed even
+after the budget is reached, so discovered events remain in the report.
+Applicable directions with incomplete vacancy changes or unconfirmed reverse
+behavior are recorded as unresolved and are never traversed.
+
+`search_complete` is true when the scoped search was exhausted without a
+limit or applicable unresolved transition. Confirmed events remain reported
+when other paths are incomplete. `no_modeled_completion_before_return` is
+false when a completion witness exists, true when a complete search has no
+witness, and null when an incomplete search has no witness. A return witness
+remains true during an incomplete search, while an unwitnessed return is null.
+
+Completion labels describe the requested observation and require scientific
+review. This is a review of stoichiometric dependencies in the supplied graph
+and inventory. It does not track atom lineage, infer rates or spatial
+assignments, establish missing chemistry, or grant scientific qualification
+or execution permission.
