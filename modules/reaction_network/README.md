@@ -33,3 +33,26 @@ Assemble validated states and transition states into atom- and site-balanced ele
 ## Done Criteria
 
 Every elementary step balances atoms and sites, links source states/TSs, and passes forward/reverse thermodynamic consistency checks.
+
+## Branch review for a declared observable
+
+Use the existing network CLI with `--branch-review REQUEST.json` to inspect
+branches from a finite inventory. The JSON request has four fields:
+
+- `focus` is a species ID present in the initial inventory.
+- `initial_species` is a map of species IDs to positive integer counts.
+- `initial_vacancies` is a map of vacant site IDs to positive integer counts, or
+  null for species-only review. An empty map means zero available vacancies.
+- `completion_events` is a list of objects with `reaction_id`, `direction`
+  (`forward` or `reverse`), and `observable`.
+
+The CLI first builds the usual source-bound snapshot and applies its existing
+validation. The review traces directions that consume the focus species, then
+follows allowed inventory updates until a declared completion event or a
+return to the initial inventory. Reports identify terminals, unknown vacancy
+changes, and branches that reach the search limit. Completion labels describe
+the requested observation and require scientific review. The result is
+reachability for the supplied graph and counts. It carries no probabilities,
+spatial assignments, atom lineage, scientific acceptance or execution
+permission. A branch with no modeled completion is a reason to inspect
+missing chemistry or model scope.

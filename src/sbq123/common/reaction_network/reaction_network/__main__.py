@@ -5,6 +5,7 @@ from pathlib import Path
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_file, sha256_json, write_json_exclusive
 from sbq123.common.workflow.multiphase_contracts import _unique_keys
+from sbq123.common.reaction_network.reaction_network.branch_review import branch_review
 from sbq123.common.reaction_network.reaction_network.builder import build_network, from_registry_mapping
 from sbq123.common.reaction_network.reaction_network.catalog import check_network_version, ownership_report
 
@@ -42,7 +43,10 @@ def main():
     parser.add_argument("--site-catalog", type=Path, help="Project-specific allowed site types, keyed by surface ID")
     parser.add_argument("--identity-report", type=Path, help="Write structural ownership and unresolved links without building a reaction network")
     parser.add_argument("--output-dir", type=Path, help="Write a content-addressed version; otherwise print the snapshot")
+    parser.add_argument("--branch-review", type=Path, help="Inspect declared first-completion events from an inventory JSON")
     args = parser.parse_args()
+    if args.branch_review and (args.identity_report or args.output_dir):
+        parser.error("--branch-review prints a separate report and cannot publish a snapshot or identity report")
     sources = []
     definition = read_source(args.definition, "definition", sources)
     if definition.get("record_kind") == "partial_phase1_field_mapping":
@@ -70,7 +74,10 @@ def main():
                                      ("site_catalog", args.site_catalog)) if path}
     network = build_network(definition, intakes=intakes, thermochemistry=[d.get("calculation", d) for d in thermal],
                             sources=sources, verified_hashes=verified, decisions=decisions, ts_reviews=ts_reviews, **site_inputs)
-    if args.output_dir:
+    if args.branch_review:
+        review = read_source(args.branch_review, "branch_review", [])
+        print(json.dumps(branch_review(network, review), indent=2, allow_nan=False))
+    elif args.output_dir:
         print(publish(network, args.output_dir))
     else:
         print(json.dumps(network, ensure_ascii=True, indent=2, allow_nan=False))
