@@ -3,6 +3,7 @@ from importlib.metadata import PackageNotFoundError, version
 from itertools import combinations, product
 from pathlib import Path
 import json
+import re
 from shutil import rmtree
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json, write_json_exclusive
@@ -164,9 +165,17 @@ def read_plan(case_path, plan_path):
         raise Blocked("No admitted experimental specimen and reviewed inventory")
     plan_path = Path(plan_path).resolve(strict=True)
     raw = bounded_bytes(plan_path)
-    plan = fields(decode(raw), "schema", "case_sha256", "measurements", "references", "candidates")
+    plan = decode(raw)
+    optional = ["initial_hypotheses"] if isinstance(plan, dict) and "initial_hypotheses" in plan else []
+    fields(plan, "schema", "case_sha256", "measurements", "references", "candidates", *optional)
     if plan["schema"] != "sbq123-experimental-model-plan/1" or plan["case_sha256"] != case.digest:
         raise Blocked("Characterization plan is bound to another Research Case")
+    if optional:
+        request = fields(plan["initial_hypotheses"], "measurement", "sample_formula", "prototypes")
+        identifier(request["measurement"])
+        string(request["sample_formula"])
+        if plan["references"] != {} or plan["candidates"] != []:
+            raise ValueError("Initial hypotheses require an empty caller candidate and coordinate-reference catalog")
     return case, plan_path, raw, plan
 
 
@@ -183,6 +192,24 @@ def comparisons(left, left_constraints, right=None, right_constraints=None, *, s
                  **assess_relationship(a["acquisition"], b["acquisition"], by_left[key_a], by_right[key_b],
                                        shared_inventory=shared_inventory))
             for (key_a, a), (key_b, b) in pairs]
+
+
+def initial_candidates(out, request, specimen, recorded, constraints):
+    from .initial_structure import generate
+
+    key = request["measurement"]
+    record = recorded.get(key)
+    if not record or record["acquisition"]["modality"] != "xrd":
+        return dict(outcome="abstained", reason="No admitted XRD measurement for the requested initial hypotheses"), {}
+    selected = {name: row for name, row in constraints.items() if row["measurement"] == key}
+    artifact = record["acquisition"]["artifact"]
+    publication = specimen.get("publication_identity", {})
+    dois = re.findall(r"https://doi\.org/(10\.\d{4,9}/\S+)", artifact["origin"], re.I)
+    excluded_dois = {doi.lower() for doi in [*dois, publication.get("doi", "")]}
+    initial, proposals, references = generate(
+        out, request["prototypes"], selected, sample_formula=request["sample_formula"], excluded_dois=excluded_dois)
+    initial.update(measurement=key, measurement_sha256=record["sha256"], raw_source=artifact)
+    return initial, candidate_models(out, out, proposals, references, constraints)
 
 
 def run(case_path, plan_path, output, *, compare_with=None):
@@ -209,8 +236,16 @@ def run(case_path, plan_path, output, *, compare_with=None):
     out.mkdir()
     published = False
     try:
-        candidates = {} if conflicted else candidate_models(
-            out, plan_path.parent, plan["candidates"], plan["references"], constraints)
+        initial = None
+        if conflicted:
+            candidates = {}
+            if "initial_hypotheses" in plan:
+                initial = dict(outcome="abstained", reason="Conflicting evidence in the Research Case")
+        elif "initial_hypotheses" in plan:
+            initial, candidates = initial_candidates(
+                out, plan["initial_hypotheses"], case.experiment["specimen"], recorded, constraints)
+        else:
+            candidates = candidate_models(out, plan_path.parent, plan["candidates"], plan["references"], constraints)
         viable = [key for key, row in candidates.items() if row["qualification"]["outcome"] == "consistent_hypothesis"]
         dependencies = {}
         for name in ("sbq123-common", "ase", "numpy", "scipy", "Pillow"):
@@ -228,6 +263,8 @@ def run(case_path, plan_path, output, *, compare_with=None):
                 key for key, row in candidates.items() if row["qualification"]["outcome"] == "rejected"],
             structure_identification="unresolved", execution_authorization=[], production_status="AWAITING_APPROVAL",
         )
+        if initial is not None:
+            body["initial_hypotheses"] = initial
         write_json_exclusive(out / "result.json", body)
         published = True
     finally:

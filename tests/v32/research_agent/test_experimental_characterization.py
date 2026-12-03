@@ -265,6 +265,97 @@ def profile(cell, hkls):
     return ("xrd", "instrument_data", raw.encode(), p), centers
 
 
+def cubic_prior(element="Ni", a=3.50, group=225, role="sample"):
+    return dict(role=role, source=dict(doi="10.1000/prototype", locator="synthetic test fixture"),
+                formula=element, space_group=group, setting=1, cell_A=[a]*3, relative_cell_bound=.01,
+                sites=[dict(element=element, fractional=[0, 0, 0])], surfaces=[])
+
+
+def test_experiment_generates_initial_bulk_and_exploratory_slab_without_seed_file(tmp_path, monkeypatch):
+    actual = bulk("Ni", "fcc", a=3.52, cubic=True)
+    control, _ = profile(actual.cell, [[1,1,1], [2,0,0], [2,2,0]])
+    inputs, plan = make_case(tmp_path, monkeypatch, dict(xrd=control))
+    prior = cubic_prior()
+    prior["surfaces"] = [dict(miller=[1,0,0], source=dict(doi="10.1000/facet", locator="synthetic facet"))]
+    plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula="Ni", prototypes=dict(fcc=prior))
+    result = execute(tmp_path, inputs, plan)
+    assert plan["references"] == {} and plan["candidates"] == []
+    fit = result["initial_hypotheses"]["prototypes"]["fcc"]
+    assert fit["cell_A"] == pytest.approx([3.52]*3, abs=1e-4)
+    assert set(result["retained_alternatives"]) == {"bulk_fcc", "slab1_fcc"}
+    for candidate in result["candidates"].values():
+        assert candidate["qualification"]["geometry_validated"]
+        assert not candidate["qualification"]["scientifically_qualified_for_dft"]
+        assert not candidate["qualification"]["execution_authorization"]
+        assert candidate["geometry"]["sha256"] == sha256_file(tmp_path / "output" / candidate["geometry"]["path"])
+    assert "surface and termination remain unverified" in result["candidates"]["slab1_fcc"]["assumptions"][-1]
+    assert result == execute(tmp_path, inputs, plan, "deterministic-replay")
+
+
+def test_autonomous_alternatives_and_incompatible_prototype_are_preserved(tmp_path, monkeypatch):
+    fcc = bulk("Ni", "fcc", a=3.52, cubic=True)
+    bcc = bulk("Ni", "bcc", a=3.10, cubic=True)
+    fcc_scan, _ = profile(fcc.cell, [[1,1,1], [2,0,0], [2,2,0]])
+    bcc_scan, _ = profile(bcc.cell, [[1,1,0], [2,0,0], [2,1,1]])
+    x, y = np.loadtxt(BytesIO(fcc_scan[2]), delimiter=",", skiprows=1, unpack=True)
+    y += np.loadtxt(BytesIO(bcc_scan[2]), delimiter=",", skiprows=1, usecols=1)
+    mixed = "two_theta_deg,intensity\n" + "\n".join(f"{pos},{value}" for pos, value in zip(x, y, strict=True))
+    control = (*fcc_scan[:2], mixed.encode(), dict(fcc_scan[3], max_peaks=6))
+    inputs, plan = make_case(tmp_path, monkeypatch, dict(xrd=control))
+    priors = dict(first=cubic_prior(), second=cubic_prior(a=3.09, group=229),
+                  wrong_lattice=cubic_prior(a=4.2, group=229), wrong_elements=cubic_prior("Cu"))
+    plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula="Ni", prototypes=priors)
+    result = execute(tmp_path, inputs, plan)
+    assert result["retained_alternatives"] == ["bulk_first", "bulk_second"]
+    tested = result["initial_hypotheses"]["prototypes"]
+    assert tested["first"]["indexed"].keys().isdisjoint(tested["second"]["indexed"])
+    assert tested["wrong_lattice"]["outcome"] == "rejected_in_scope"
+    assert "Composition differs" in tested["wrong_elements"]["reason"]
+    assert result["structure_identification"] == "unresolved"
+
+
+@pytest.mark.parametrize("cause", ["too_few_peaks", "substrate_overlap", "target_prior"])
+def test_initial_geometry_abstains_without_independent_lines(tmp_path, monkeypatch, cause):
+    actual = bulk("Ni", "fcc", a=3.52, cubic=True)
+    control, _ = profile(actual.cell, [[1,1,1], [2,0,0], [2,2,0]])
+    if cause == "too_few_peaks":
+        control[-1]["max_peaks"] = 2
+    specimen = deepcopy(SPECIMEN)
+    specimen["publication_identity"] = dict(doi="10.1000/prototype", sample_label="test sample")
+
+    def bind(book):
+        book["xrd"]["review"]["source_locator"] = "https://doi.org/10.1000/prototype Figure 1"
+
+    options = dict(change=bind, specimen=specimen) if cause == "target_prior" else {}
+    inputs, plan = make_case(tmp_path, monkeypatch, dict(xrd=control), **options)
+    priors = dict(fcc=cubic_prior())
+    if cause == "substrate_overlap":
+        priors["substrate"] = cubic_prior("Cu", a=3.52, role="substrate")
+    plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula="Ni", prototypes=priors)
+    result = execute(tmp_path, inputs, plan)
+    audit = result["initial_hypotheses"]
+    assert audit["outcome"] == "abstained" and not result["candidates"]
+    assert not (tmp_path / "output" / "prototype-seeds").exists()
+    if cause == "substrate_overlap":
+        assert set(audit["possible_substrate_peaks"]) == {"xrd/0", "xrd/1", "xrd/2"}
+    if cause == "target_prior":
+        assert "Target publication" in audit["prototypes"]["fcc"]["reason"]
+
+
+def test_initial_hypotheses_preserve_inventory_review_and_exclude_coordinate_inputs(tmp_path, monkeypatch):
+    control, _ = profile(bulk("Ni", "fcc", a=3.52, cubic=True).cell, [[1,1,1], [2,0,0], [2,2,0]])
+    inputs, plan = make_case(tmp_path, monkeypatch, dict(xrd=control))
+    plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula="Ni", prototypes=dict(fcc=cubic_prior()))
+    plan["references"]["target"] = {}
+    with pytest.raises(ValueError, match="empty caller"):
+        execute(tmp_path, inputs, plan)
+    plan["references"] = {}
+    monkeypatch.delenv("SBQ123_PROJECT_TRUST_STORE")
+    monkeypatch.delenv("SBQ123_PROJECT_TRUST_SHA256")
+    with pytest.raises(Blocked, match="separate operator review"):
+        execute(tmp_path, inputs, plan)
+
+
 def test_metal_quantifies_xrd_and_fringe_preserves_facets(tmp_path, monkeypatch):
     ni = bulk("Ni", "fcc", a=3.52, cubic=True)
     xrd, centers = profile(ni.cell, [[1, 1, 1], [2, 0, 0], [2, 2, 0]])

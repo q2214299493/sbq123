@@ -30,13 +30,18 @@ def compare_numeric(measured, model, sigma, model_sigma):
                 status="consistent" if abs(model - measured) <= tolerance else "inconsistent")
 
 
+def reflection_allowed(bulk, planes):
+    """Use an ordered-basis cancellation screen, without modeling intensities."""
+    amplitude = np.exp(2j * np.pi * (np.asarray(planes) @ bulk.get_scaled_positions().T)) @ bulk.numbers
+    return np.abs(amplitude) >= 1e-7 * bulk.numbers.sum()
+
+
 def check_spacing(constraint, bulk, check):
     plane = integer_plane(check["hkl"]) @ bulk.cell.reciprocal()
     if constraint["kind"] == "diffraction_spacing":
         # Screen near-systematic absences of the ordered basis. Atomic numbers are weights, not a diffraction refinement.
         hkl = integer_plane(check["hkl"])
-        amplitude = np.exp(2j * np.pi * (bulk.get_scaled_positions() @ hkl)) @ bulk.numbers
-        if abs(amplitude) < 1e-7 * bulk.numbers.sum():
+        if not reflection_allowed(bulk, hkl):
             return dict(status="inconsistent", reason="indexed reflection cancels for the ordered reference basis")
     return compare_numeric(constraint["value"], 1 / np.linalg.norm(plane), constraint["uncertainty"],
                            number(check["model_sigma"], -1e-30, 50))
@@ -156,9 +161,7 @@ def particle(bulk, recipe):
 
 
 def prepare(root, recipe, references):
-    from ase.data import covalent_radii
-
-    from .configuration_geometry import indices, neighbors, structure
+    from .configuration_geometry import indices, structure
 
     kind = recipe.get("kind")
     required = {
@@ -192,6 +195,14 @@ def prepare(root, recipe, references):
                 raise ValueError("Oxygen-vacancy recipes may remove only indexed oxygen atoms")
             if drops:
                 del atoms[drops]
+    validate_geometry(atoms)
+    return atoms, bulk, sources, data[0]
+
+
+def validate_geometry(atoms):
+    from ase.data import covalent_radii
+    from .configuration_geometry import neighbors
+
     if len(atoms) < 2 or len(atoms) > 256 or not np.isfinite(atoms.positions).all():
         raise Blocked("Candidate geometry outside bounded atom or coordinate domain")
     edges, clashes = neighbors(atoms, .65)
@@ -199,7 +210,6 @@ def prepare(root, recipe, references):
     too_close = any(edge["distance_A"] < .55 * sum(radii[index - 1] for index in edge["atoms"]) for edge in edges)
     if clashes or too_close:
         raise Blocked("Severe interatomic overlaps in candidate coordinates")
-    return atoms, bulk, sources, data[0]
 
 
 def stack_interface(data, refs, recipe):
@@ -246,6 +256,10 @@ def model(out, root, proposal, references, constraints):
         raise ValueError("Each candidate needs explicit observable bindings")
     recipe = proposal["recipe"]
     atoms, bulk, sources, raw = prepare(root, recipe, references)
+    if (recipe["kind"] == "reference" and atoms.pbc.all()
+            and any(constraints.get(check["constraint"], {}).get("kind") in ("diffraction_spacing", "fringe_spacing")
+                    for check in proposal["checks"])):
+        bulk = atoms
     assessed = {}
     for check in proposal["checks"]:
         ref = string(check["constraint"])
