@@ -196,7 +196,7 @@ def hydrate(state, case):
     active = {k: t for k, t in state["tasks"].items() if t["requirements"] and t["phase"] not in session_tasks.TERMINAL}
     batch = state["batch"]
     new_tasks = active.keys() - state["decisions"].keys()
-    backfill = bool(batch and new_tasks)
+    backfill = bool(batch and new_tasks and (case.kind == "synthetic" or batch == len(research["batches"])))
     if backfill:
         # Give new tasks their first assessment using only the last decided evidence window.
         active = {k: active[k] for k in sorted(new_tasks)}
@@ -252,9 +252,15 @@ def extend_case(state, case, filename):
     new = Case(filename)
     if not new.planning or new.goal != case.goal or new.tasks != case.tasks:
         raise ValueError("Case update changes the research goal or initial tasks")
-    for field in ("dependencies", "requirements"):
-        if new.planning[field] != case.planning[field]:
-            raise ValueError("Case update changes existing research dependencies")
+    if case.kind == "scoped_research" and (new.kind != case.kind or new.question != case.question):
+        raise ValueError("Case update changes the scoped research question")
+    if new.planning["dependencies"] != case.planning["dependencies"]:
+        raise ValueError("Case update changes existing research dependencies")
+    requirements = case.planning["requirements"]
+    amended = new.planning["requirements"]
+    if any(amended.get(k) != v for k, v in requirements.items()) or (
+            new.kind == "synthetic" and amended != requirements):
+        raise ValueError("Case update changes existing research requirements")
     batches = case.planning["batches"]
     if new.planning["batches"][:len(batches)] != batches or len(new.planning["batches"]) <= len(batches):
         raise ValueError("Expected appended evidence batches")

@@ -1,14 +1,15 @@
 """The case manifest is the authority for reads. Tool arguments carry IDs only."""
 from pathlib import Path
 
-from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes
+from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes, sha256_file
 from .contracts import Blocked, decode, fields, identifier, string
 
 from .planning_contract import CATEGORIES, findings, planning_case
 
 MAX_BYTES = 65536
+SCOPED = "scoped_research"
 TOOLS = {"list": "List registered evidence IDs; arguments {}.",
-         "read": "Read one registered synthetic document; arguments {\"id\": \"...\"}."}
+         "read": "Read one registered document; arguments {\"id\": \"...\"}."}
 
 
 def bounded_bytes(path):
@@ -26,9 +27,13 @@ class Case:
         self.digest = sha256_bytes(raw)
         case = decode(raw)
         adaptive = isinstance(case, dict) and "planning" in case
-        fields(case, "kind", "goal", "tasks", "evidence", *(["planning"] if adaptive else []))
-        if case["kind"] != "synthetic":
-            raise ValueError("v0.1 accepts synthetic cases only")
+        self.kind = case.get("kind") if isinstance(case, dict) else None
+        scoped = self.kind == SCOPED
+        optional = (["planning"] if adaptive else []) + (["question"] if scoped else [])
+        fields(case, "kind", "goal", "tasks", "evidence", *optional)
+        if self.kind != "synthetic" and not (scoped and adaptive):
+            raise ValueError("Expected a synthetic case or adaptive scoped research")
+        self.question = string(case["question"]) if scoped else None
         self.goal = string(case["goal"])
         if not isinstance(case["tasks"], dict) or not 1 <= len(case["tasks"]) <= 64:
             raise ValueError("Invalid task catalog")
@@ -55,9 +60,7 @@ class Case:
         if key not in allowed:
             raise Blocked("Unregistered evidence ID: " + key)
         entry = self.entries[key]
-        path = (self.path.parent / entry["file"]).resolve(strict=True)
-        if not path.is_relative_to(self.path.parent) or not path.is_file():
-            raise Blocked("Evidence escaped its registered directory or is not a file")
+        path = self.source_path(entry["file"])
         raw = bounded_bytes(path)
         digest = sha256_bytes(raw)
         if digest != entry["sha256"]:
@@ -66,7 +69,9 @@ class Case:
         extra = {}
         if self.planning:
             has_cost = isinstance(doc, dict) and "resource_notes" in doc
-            fields(doc, "kind", "text", "findings", *(["resource_notes"] if has_cost else []))
+            scoped = isinstance(doc, dict) and doc.get("kind") == SCOPED
+            optional = (["resource_notes"] if has_cost else []) + (["sources"] if scoped else [])
+            fields(doc, "kind", "text", "findings", *optional)
             extra["findings"] = findings(doc, self.planning["requirements"])
             notes = doc.get("resource_notes", {})
             if not isinstance(notes, dict) or not notes.keys() <= set(CATEGORIES):
@@ -74,6 +79,31 @@ class Case:
             extra["resource_notes"] = {category: string(note) for category, note in notes.items()}
         else:
             fields(doc, "kind", "text")
-        if doc["kind"] != "synthetic":
+        kind = doc["kind"]
+        if kind == SCOPED and self.kind == SCOPED:
+            extra["sources"] = self.verify_sources(doc["sources"])
+        elif kind != "synthetic":
             raise Blocked("Unexpected evidence class")
-        return {"id": key, "sha256": digest, "kind": "synthetic", "text": string(doc["text"]), **extra}
+        return {"id": key, "sha256": digest, "kind": kind, "text": string(doc["text"]), **extra}
+
+    def source_path(self, relative):
+        path = (self.path.parent / string(relative)).resolve(strict=True)
+        if not path.is_relative_to(self.path.parent) or not path.is_file():
+            raise Blocked("Evidence escaped its registered directory or is not a file")
+        return path
+
+    def verify_sources(self, sources):
+        if not isinstance(sources, list) or not 1 <= len(sources) <= 32:
+            raise ValueError("Expected 1..32 scoped source artifacts")
+        seen = set()
+        for record in sources:
+            fields(record, "file", "sha256", "origin")
+            string(record["origin"])
+            path = self.source_path(record["file"])
+            if path in seen:
+                raise ValueError("Duplicate scoped source artifact")
+            seen.add(path)
+            expected = require_sha256(record["sha256"], label="source artifact")
+            if sha256_file(path) != expected:
+                raise Blocked("Source artifact changed: " + record["file"])
+        return sources

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_file, sha256_json
 from .contracts import Blocked, decode
-from .planning import INSTRUCTIONS
+from .planning import instructions_for
 from .model_adapter import configuration, live_session, live_turn, prompt, scripted_turn
 from .recording import Journal, finish, source_id
 from .state import handle_proposal, initial, observe, read_requested
@@ -41,7 +41,7 @@ def session_context(backend, case, config, deadline, receipt):
                        transport=settings[0]["transport"])
     context = nullcontext()
     if settings:
-        context = live_session(settings, deadline, INSTRUCTIONS) if case.planning else live_session(settings, deadline)
+        context = live_session(settings, deadline, instructions_for(case.kind)) if case.planning else live_session(settings, deadline)
     return settings, context
 
 

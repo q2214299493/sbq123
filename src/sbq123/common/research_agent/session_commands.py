@@ -117,7 +117,7 @@ def model_step(path, config, seconds, expected=None):
                                     for k, t in session.rows(start).items()},
                           "reviewed_rejections": start["rejections"], "limitations": start["limitations"]}
     deadline = time.monotonic() + seconds
-    with live_session(configuration(config), deadline, planning.INSTRUCTIONS) as channel:
+    with live_session(configuration(config), deadline, planning.instructions_for(case.kind)) as channel:
         raw, binding = live_turn(channel, payload)
     if time.monotonic() >= deadline:
         raise Blocked("Session step deadline exceeded")

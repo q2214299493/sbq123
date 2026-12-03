@@ -29,6 +29,16 @@ Compare effects on independent tasks. The host supplies formal evidence status a
 PROTOCOL = "adaptive-v0.2"
 
 
+def instructions_for(kind):
+    if kind == "scoped_research":
+        return INSTRUCTIONS.replace(
+            "synthetic read-only planning exercise",
+            "scope-bound real-evidence review. Cite source IDs and separate observation from interpretation",
+            1,
+        )
+    return INSTRUCTIONS
+
+
 def setup(state, spec):
     del state["plan"], state["hypotheses"]
     state.update(protocol=PROTOCOL, requirements=spec["requirements"], dependencies=spec["dependencies"],
@@ -47,7 +57,7 @@ def context(state):
 
 def model_input(state, tools):
     current = context(state)
-    return {"instructions": INSTRUCTIONS, "categories": CATEGORIES, "tools": tools, **current,
+    return {"instructions": instructions_for(state["kind"]), "categories": CATEGORIES, "tools": tools, **current,
             "goal": state["goal"], "tasks": state["tasks"], "requirements": state["requirements"],
             "dependencies": state["dependencies"], "observations": state["observations"],
             "prior_decisions": state["decisions"], "plan_version": state["version"]}

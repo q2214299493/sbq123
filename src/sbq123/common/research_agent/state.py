@@ -3,7 +3,7 @@ from . import planning
 
 
 def initial(case):
-    state = {"goal": case.goal, "tasks": case.tasks, "kind": "synthetic",
+    state = {"goal": case.question or case.goal, "tasks": case.tasks, "kind": case.kind,
             "observations": [], "evidence": {}, "plan": [], "judgment": None,
             "hypotheses": [], "open_questions": []}
     if case.planning is not None:
