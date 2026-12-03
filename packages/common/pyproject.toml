@@ -21,6 +21,7 @@ include-package-data = false
 
 [project.optional-dependencies]
 geometry = ["ase>=3.29,<4"]
+characterization = ["scipy>=1.15,<2", "Pillow>=11,<14"]
 units = ["astropy>=6,<8"]
 numerics = ["scipy>=1.15,<2"]
 sella = ["sella==2.6.0"]

@@ -113,12 +113,11 @@ def group_species(slab):
 
 
 def construct(data, fmt, family, pair, miller, cut, root):
-    activate_construction_runtime()
     import numpy as np
     from ase.io import read, write
-    from scripts.adsmind_lite.core import detect_surface_sites
-    from scripts.runtime_resources import resource_path
 
+    if family is not None:
+        activate_construction_runtime()
     bulk = read_bulk(data, fmt)
     if not set(pair) <= set(bulk.get_chemical_symbols()):
         raise Blocked("Assigned elements absent from bulk source")
@@ -138,13 +137,20 @@ def construct(data, fmt, family, pair, miller, cut, root):
         raise Blocked("Serialized slab differs from validated coordinates")
     with path.open("xb") as f:
         f.write(raw)
-    def cfg(name):
-        return resource_path("configs/adsmind_lite/" + name + ".yaml")
-    sites = detect_surface_sites(path, key, family, cfg("surfaces"), cfg("site_rules"))
+    sites = (dict(status="NEEDS_REVIEW", sites=[], reason_code="NO_ASSIGNED_SURFACE_FAMILY")
+             if family is None else assigned_sites(path, key, family))
     return dict(id=key, path=path.name, sha256=sha256_bytes(raw), bulk_sha256=sha256_bytes(data),
                 termination="unrelaxed bulk truncation", parameters=params, structural_validation=validation,
                 adsorption=dict(status=sites["status"], site_count=len(sites["sites"]), reason=sites.get("reason_code"),
                                 geometry="unavailable until exact slab-bound site and motif review"))
+
+
+def assigned_sites(path, key, family):
+    from scripts.adsmind_lite.core import detect_surface_sites
+    from scripts.runtime_resources import resource_path
+
+    return detect_surface_sites(path, key, family, resource_path("configs/adsmind_lite/surfaces.yaml"),
+                                resource_path("configs/adsmind_lite/site_rules.yaml"))
 
 
 def placement_rows(root, result_path):

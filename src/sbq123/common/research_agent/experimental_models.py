@@ -1,0 +1,283 @@
+"""Bind measured constraints to bounded Atomistic Strategy construction requests."""
+from io import StringIO
+from itertools import product
+
+import numpy as np
+
+from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json
+from .atomistic_contract import source_bytes
+from .construction_geometry import construct, group_species, read_bulk, reviewed_adsorption, slab_from_bulk
+from .contracts import Blocked, fields, identifier, string
+from .measurement_images import number
+from .qualification import experimental_decision
+
+
+def integer_plane(value):
+    if (not isinstance(value, list) or len(value) != 3 or any(type(x) is not int or abs(x) > 12 for x in value)
+            or not any(value)):
+        raise ValueError("Expected an indexed nonzero three-vector")
+    return np.asarray(value)
+
+
+def angle(a, b):
+    cos = abs(float(a @ b)) / (np.linalg.norm(a) * np.linalg.norm(b))
+    return float(np.rad2deg(np.arccos(np.clip(cos, 0, 1))))
+
+
+def compare_numeric(measured, model, sigma, model_sigma):
+    tolerance = 2 * np.hypot(sigma, model_sigma)
+    return dict(measured=measured, model=float(model), residual=float(model - measured), tolerance_2sigma=float(tolerance),
+                status="consistent" if abs(model - measured) <= tolerance else "inconsistent")
+
+
+def check_spacing(constraint, bulk, check):
+    plane = integer_plane(check["hkl"]) @ bulk.cell.reciprocal()
+    if constraint["kind"] == "diffraction_spacing":
+        # Screen near-systematic absences of the ordered basis. Atomic numbers are weights, not a diffraction refinement.
+        hkl = integer_plane(check["hkl"])
+        amplitude = np.exp(2j * np.pi * (bulk.get_scaled_positions() @ hkl)) @ bulk.numbers
+        if abs(amplitude) < 1e-7 * bulk.numbers.sum():
+            return dict(status="inconsistent", reason="indexed reflection cancels for the ordered reference basis")
+    return compare_numeric(constraint["value"], 1 / np.linalg.norm(plane), constraint["uncertainty"],
+                           number(check["model_sigma"], -1e-30, 50))
+
+
+def facet_result(constraint, bulk, hkl, proposed, review):
+    fields(review, "zone", "edge_direction_deg", "angle_sigma_deg", "locator")
+    string(review["locator"])
+    zone, fringe, face = map(integer_plane, (review["zone"], hkl, proposed))
+    if (fringe @ zone != 0 or face @ zone != 0):
+        return dict(status="inconsistent", reason="fringe or facet is outside the independently indexed zone")
+    phi = np.deg2rad(number(review["edge_direction_deg"], -1e-30, 180) - constraint["normal_deg"])
+    observed = float(np.rad2deg(np.arccos(abs(np.cos(phi)))))
+    assert 0 <= observed <= 90
+    edge = np.cross(zone @ bulk.cell, face @ bulk.cell.reciprocal())
+    predicted = angle(edge, fringe @ bulk.cell.reciprocal())
+    return compare_numeric(observed, predicted, number(review["angle_sigma_deg"], 0, 90), 0)
+
+
+def check_observation(constraint, atoms, bulk, recipe, check):
+    from ase.data import covalent_radii
+
+    kind = constraint["kind"]
+    if kind in ("diffraction_spacing", "fringe_spacing"):
+        fields(check, "constraint", "hkl", "model_sigma", *(["facet_review"] if "facet_review" in check else []))
+        if bulk is None:
+            raise ValueError("Spacing comparison requires a reviewed bulk reference")
+        result = check_spacing(constraint, bulk, check)
+        if "facet_review" in check:
+            if kind != "fringe_spacing" or recipe["kind"] != "slab":
+                raise ValueError("Facet comparison requires fringe and slab evidence")
+            result["facet_projection"] = facet_result(constraint, bulk, check["hkl"], recipe["miller"],
+                                                      check["facet_review"])
+            if result["facet_projection"]["status"] != "consistent":
+                result["status"] = "inconsistent"
+        return result
+    if kind == "element_distribution":
+        fields(check, "constraint", "modeled_elements")
+        values = check["modeled_elements"]
+        if (not isinstance(values, list) or not values or not set(values) <= set(constraint["value"])):
+            raise ValueError("Declare modeled channels within the measured EDS channels")
+        return dict(status="consistent" if set(values) <= set(atoms.get_chemical_symbols()) else "inconsistent",
+                    evidence_scope="element compatibility in a projection; interface connectivity unresolved")
+    fields(check, "constraint", "model_sigma")
+    model_sigma = number(check["model_sigma"], -1e-30, 1000)
+    if kind == "particle_diameter":
+        if atoms.pbc.any():
+            return dict(status="inapplicable", reason="projected particle diameter requires a finite candidate")
+        if recipe["kind"] != "particle":
+            return dict(status="inapplicable", reason="finite reference lacks a registered spherical envelope model")
+        # A radius-inflated x/y envelope is a model approximation, not a direct microscopy observable.
+        xy = atoms.positions[:, :2]
+        radius = covalent_radii[atoms.numbers, None]
+        sides = (xy + radius).max(axis=0) - (xy - radius).min(axis=0)
+        result = compare_numeric(constraint["value"], np.sqrt(np.prod(sides)) / 10, constraint["uncertainty"], model_sigma)
+        return dict(result, model_geometry="projected equivalent diameter of ellipse spanning atomic radii")
+    if kind == "oxygen_vacancy_fraction" and recipe.get("oxygen_sites") is not None:
+        sites = recipe["oxygen_sites"]
+        actual = atoms.get_chemical_symbols().count("O")
+        if type(sites) is not int or not 1 <= sites <= 256 or actual > sites:
+            raise ValueError("Invalid reviewed oxygen-site denominator")
+        if recipe["kind"] == "slab" and sites != len(recipe["removals"]) + actual:
+            raise ValueError("Oxygen-site denominator differs from the stoichiometric slab and declared removals")
+        return compare_numeric(constraint["value"], (sites - actual) / sites, constraint["uncertainty"], model_sigma)
+    return dict(status="unresolved", reason="No matching validated forward observable for this candidate")
+
+
+def particle(bulk, recipe):
+    diameter = number(recipe["diameter_A"], 0, 100)
+    center = np.asarray(recipe["center_fractional"], dtype=float)
+    if center.shape != (3,) or not np.isfinite(center).all() or np.any((center < 0) | (center >= 1)):
+        raise ValueError("Declare a finite particle center within the reference cell")
+    if np.pi / 6 * diameter**3 * len(bulk) / bulk.get_volume() > 320:
+        raise Blocked("Estimated particle exceeds the bounded atom budget")
+    bounds = np.ceil(.5 * diameter * np.linalg.norm(bulk.cell.reciprocal(), axis=1) + 1).astype(int)
+    if np.prod(2 * bounds + 1) * len(bulk) > 1_000_000:
+        raise Blocked("Particle enumeration exceeds the bounded construction domain")
+    shifts = np.asarray(list(product(*(range(-n, n + 1) for n in bounds)))) @ bulk.cell
+    offsets = bulk.positions - center @ bulk.cell
+    distances = np.linalg.norm(shifts[:, None] + offsets, axis=2)
+    cell_ids, atom_ids = np.where(distances <= .5 * diameter)
+    if not 2 <= len(atom_ids) <= 256:
+        raise Blocked("Particle size outside the bounded cooperative atom budget")
+    atoms = bulk[atom_ids]
+    atoms.positions += shifts[cell_ids]
+    atoms.pbc = False
+    atoms.set_cell([diameter+16] * 3)
+    atoms.center()
+    return atoms
+
+
+def prepare(root, recipe, references):
+    from ase.data import covalent_radii
+
+    from .configuration_geometry import indices, neighbors, structure
+
+    kind = recipe.get("kind")
+    required = {
+        "slab": ("reference", "miller", "cut", "family", "pair", "removals"),
+        "reference": ("reference", "pbc"),
+        "particle": ("reference", "diameter_A", "center_fractional"),
+        "interface": ("lower", "upper", "gap_A", "max_strain_fraction", "shift_fractional"),
+    }
+    if kind not in required:
+        raise ValueError("Unknown bounded candidate geometry")
+    fields(recipe, "kind", *required[kind], *(["oxygen_sites"] if "oxygen_sites" in recipe else []))
+    keys = [recipe[k] for k in ("lower", "upper")] if kind == "interface" else [recipe["reference"]]
+    refs = [references[identifier(key)] for key in keys]
+    data = [source_bytes(root, ref["artifact"]) for ref in refs]
+    sources = [dict(id=key, **ref) for key, ref in zip(keys, refs, strict=True)]
+    bulk = None
+    if kind == "interface":
+        atoms = stack_interface(data, refs, recipe)
+    elif kind == "reference":
+        atoms = structure(data[0], refs[0]["format"], recipe["pbc"])
+    else:
+        bulk = read_bulk(data[0], refs[0]["format"])
+        if kind == "particle":
+            atoms = particle(bulk, recipe)
+        else:
+            atoms, _ = slab_from_bulk(bulk, recipe["miller"], recipe["cut"])
+            drops = indices(recipe["removals"], len(atoms))
+            if any(atoms[i].symbol != "O" for i in drops):
+                raise ValueError("Oxygen-vacancy recipes may remove only indexed oxygen atoms")
+            if drops:
+                del atoms[drops]
+    if len(atoms) < 2 or len(atoms) > 256 or not np.isfinite(atoms.positions).all():
+        raise Blocked("Candidate geometry outside bounded atom or coordinate domain")
+    edges, clashes = neighbors(atoms, .65)
+    radii = covalent_radii[atoms.numbers]
+    too_close = any(edge["distance_A"] < .55 * sum(radii[index - 1] for index in edge["atoms"]) for edge in edges)
+    if clashes or too_close:
+        raise Blocked("Severe interatomic overlaps in candidate coordinates")
+    return atoms, bulk, sources, data[0]
+
+
+def stack_interface(data, refs, recipe):
+    from .configuration_geometry import structure
+
+    a, b = [structure(raw, ref["format"], [True, True, False]) for raw, ref in zip(data, refs, strict=True)]
+    if any(not np.allclose(layer.cell[:2, 2], 0) for layer in (a, b)):
+        raise Blocked("Reviewed interface slabs must have an in-plane xy cell")
+    if (not np.allclose(a.cell[:2] @ a.cell[:2].T / np.outer(a.cell.lengths()[:2], a.cell.lengths()[:2]),
+                        b.cell[:2] @ b.cell[:2].T / np.outer(b.cell.lengths()[:2], b.cell.lengths()[:2]), atol=.01)
+            or np.any(np.abs(a.cell.lengths()[:2] / b.cell.lengths()[:2] - 1)
+                      > number(recipe["max_strain_fraction"], -1e-30, .08))):
+        raise Blocked("Interface exceeds the reviewed in-plane cell mismatch limit")
+    shift = recipe["shift_fractional"]
+    if not isinstance(shift, list) or len(shift) != 2:
+        raise ValueError("Declare two in-plane fractional translation components")
+    u, v = [number(x, -1.000001, 1) for x in shift]
+    b.set_cell([*a.cell[:2], b.cell[2]], scale_atoms=True)
+    b.translate(u*a.cell[0] + v*a.cell[1])
+    b.translate([0, 0, a.positions[:, 2].max() - b.positions[:, 2].min() + number(recipe["gap_A"], 0, 12)])
+    a += b
+    a.center(vacuum=8, axis=2)
+    a.wrap()
+    return a
+
+
+def model(out, root, proposal, references, constraints):
+    fields(proposal, "id", "hypothesis", "assumptions", "recipe", "checks", "adsorption")
+    key = identifier(proposal["id"])
+    string(proposal["hypothesis"])
+    if not isinstance(proposal["assumptions"], list) or len(proposal["assumptions"]) > 16:
+        raise ValueError("Declare bounded model assumptions")
+    for assumption in proposal["assumptions"]:
+        string(assumption)
+    if not isinstance(proposal["checks"], list) or not 1 <= len(proposal["checks"]) <= 64:
+        raise ValueError("Each candidate needs explicit observable bindings")
+    recipe = proposal["recipe"]
+    atoms, bulk, sources, raw = prepare(root, recipe, references)
+    assessed = {}
+    for check in proposal["checks"]:
+        ref = string(check["constraint"])
+        if ref in assessed or ref not in constraints:
+            raise ValueError("Unknown or duplicate candidate constraint: " + ref)
+        evidence = constraints[ref]
+        assessed[ref] = dict(check_observation(evidence, atoms, bulk, recipe, check),
+                             measurement_sha256=evidence["measurement_sha256"], source=evidence["raw_source"])
+    lattice = indexed_lattice(bulk, proposal["checks"], constraints, assessed)
+    verdict = experimental_decision(assessed)
+    geometry = None
+    placements = None
+    if verdict["outcome"] == "consistent_hypothesis":
+        geometry = export(out, key, atoms, raw, sources, recipe)
+        if proposal["adsorption"] is not None:
+            placement = fields(proposal["adsorption"], "assignment", "snapshot")
+            snapshot = fields(placement["snapshot"], "path", "sha256")
+            source_bytes(root, snapshot)
+            placements = reviewed_adsorption(placement["assignment"], root / snapshot["path"], out, geometry)
+    return dict(id=key, hypothesis=proposal["hypothesis"], assumptions=proposal["assumptions"], recipe=recipe,
+                parents=sources, constraints=assessed, remaining_constraints=sorted(set(constraints)-assessed.keys()),
+                geometry=geometry, lattice=lattice, qualification=verdict, adsmind=placements,
+                identity_sha256=sha256_json(dict(proposal=proposal, parents=sources, constraints=assessed,
+                                                geometry=geometry)))
+
+
+def indexed_lattice(bulk, checks, constraints, assessed):
+    if bulk is None:
+        return None
+    cell = bulk.cell.cellpar()
+    result = dict(reference_cell_A_deg=cell.tolist(), scope="indexed reference comparison")
+    if not np.allclose(cell[:3], cell[0]) or not np.allclose(cell[3:], 90):
+        return result
+    hits = []
+    for check in checks:
+        key = check["constraint"]
+        row = constraints[key]
+        if row["kind"] == "diffraction_spacing" and assessed[key]["status"] == "consistent":
+            norm = np.linalg.norm(integer_plane(check["hkl"]))
+            hits.append(dict(constraint=key, a_A=float(row["value"]*norm), uncertainty_A=float(row["uncertainty"]*norm)))
+    if len(hits) >= 2:
+        result["cubic_a_A"] = float(np.median([row["a_A"] for row in hits]))
+        result["reflections"] = hits
+        result["uncertainty_scope"] = "individual reflection intervals; shared calibration prevents independent averaging"
+    return result
+
+
+def export(out, key, atoms, bulk_raw, sources, recipe):
+    from ase.io import write
+    from .configuration_geometry import structure
+
+    if recipe["kind"] == "slab" and not recipe["removals"]:
+        # Preserve the existing reviewed slab serialization and AdsMind site routing.
+        family = None if recipe["family"] is None else identifier(recipe["family"])
+        return construct(bulk_raw, sources[0]["format"], family, recipe["pair"],
+                         recipe["miller"], recipe["cut"], out)
+    grouped, order = group_species(atoms)
+    stream = StringIO()
+    fmt = "vasp" if any(atoms.pbc) else "xyz"
+    write(stream, grouped, format=fmt)
+    raw = stream.getvalue().encode("utf-8")
+    recovered = structure(raw, fmt, grouped.pbc.tolist())
+    if (recovered.get_chemical_symbols() != grouped.get_chemical_symbols()
+            or not np.allclose(recovered.positions, grouped.positions, atol=1e-6, rtol=0)
+            or (grouped.pbc.any() and not np.allclose(recovered.cell, grouped.cell, atol=1e-6, rtol=0))):
+        raise Blocked("Candidate export failed atomic-identity or coordinate round trip")
+    name = key + "." + fmt
+    with (out / name).open("xb") as output:
+        output.write(raw)
+    return dict(id=key, path=name, sha256=sha256_bytes(raw), atom_count=len(atoms), formula=atoms.get_chemical_formula(),
+                pbc=grouped.pbc.tolist(), cell_A=grouped.cell.tolist() if grouped.pbc.any() else None,
+                output_to_generated_index_0based=order, geometry="unrelaxed", overlap_check="pass")

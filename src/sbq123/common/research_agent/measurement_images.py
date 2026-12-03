@@ -1,0 +1,271 @@
+"""Calibrated raster measurements with ROI and acquisition-specific limits."""
+from io import BytesIO, StringIO
+import re
+
+import numpy as np
+
+from .contracts import Blocked, fields
+
+
+def number(value, lower, upper):
+    if type(value) not in (int, float) or not lower < value <= upper:
+        raise ValueError(f"Expected a finite number in ({lower}, {upper}]")
+    return value
+
+
+def crop(image, box):
+    if (not isinstance(box, list) or len(box) != 4 or any(type(x) is not int for x in box)
+            or not (0 <= box[0] < box[2] <= image.shape[1] and 0 <= box[1] < box[3] <= image.shape[0])):
+        raise ValueError("ROI is outside the original array")
+    x0, y0, x1, y1 = box
+    return image[y0:y1, x0:x1]
+
+
+def gray_image(raw, color=False):
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(BytesIO(raw), formats=("JPEG", "PNG", "TIFF")) as image:
+            if image.width * image.height > 16_000_000 or getattr(image, "n_frames", 1) != 1:
+                raise Blocked("Expected one image with no more than 16 million pixels")
+            if color:
+                return np.array(image.convert("RGB"), dtype=np.float32)
+            if image.mode in ("L", "I", "F", "I;16", "I;16B", "I;16L"):
+                values = np.array(image, dtype=np.float32)
+            else:
+                values = np.array(image.convert("RGB"), dtype=np.float32).mean(axis=2)
+            if not np.isfinite(values).all():
+                raise ValueError("Image contains non-finite intensities")
+            return values
+    except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
+        raise ValueError("Unsupported or unsafe microscopy image") from exc
+
+
+def pixel_calibration(scale, image):
+    fields(scale, "bar_roi", "length_nm", "length_sigma_nm", "threshold", "endpoint_sigma_px")
+    patch = crop(image, scale["bar_roi"])
+    threshold = number(scale["threshold"], -1e-30, 1e9)
+    length = number(scale["length_nm"], 0, 1e9)
+    length_sigma = number(scale["length_sigma_nm"], -1e-30, length)
+    endpoint_sigma = number(scale["endpoint_sigma_px"], 0, 1e3)
+    width, y, x = 0, 0, 0
+    for row_id, row in enumerate(patch):
+        eligible = np.flatnonzero(row >= threshold)
+        runs = np.split(eligible, np.flatnonzero(np.diff(eligible) > 1) + 1)
+        run = max(runs, key=len)
+        if len(run) > width:
+            width, y, x = len(run), row_id, int(run[0])
+    if width < 8 or width <= 2 * endpoint_sigma or width == patch.shape[1] or x == 0 or x + width == patch.shape[1]:
+        raise Blocked("Scale bar unresolved or touches its ROI boundary")
+    factor = length / width
+    return dict(nm_per_px=factor, uncertainty_nm_per_px=float(factor * np.hypot(length_sigma / length, endpoint_sigma / width)),
+                measured_px=width, annotated_length_nm=length, roi=scale["bar_roi"],
+                endpoints_px=[[x + scale["bar_roi"][0], y + scale["bar_roi"][1]],
+                              [x + width - 1 + scale["bar_roi"][0], y + scale["bar_roi"][1]]])
+
+
+def calibration(settings, image):
+    if isinstance(settings, dict) and "bar_roi" in settings:
+        return pixel_calibration(settings, image)
+    fields(settings, "nm_per_px", "uncertainty_nm_per_px", "reference")
+    factor = number(settings["nm_per_px"], 0, 1e9)
+    number(settings["uncertainty_nm_per_px"], 0, factor)
+    from .contracts import string
+    string(settings["reference"])
+    return settings
+
+
+def lattice(raw, p):
+    fields(p, "calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles")
+    image = gray_image(raw)
+    scale = calibration(p["calibration"], image)
+    factor = scale["nm_per_px"]
+    ticks = p["d_range_nm"]
+    if not isinstance(ticks, list) or len(ticks) != 2:
+        raise ValueError("Declare the two d-spacing interval endpoints")
+    low = number(ticks[0], 2 * factor, 1e8)
+    high = number(ticks[1], low, 1e9)
+    confidence = number(p["minimum_peak_to_median"], 1, 1e10)
+    cycles = number(p["minimum_cycles"], 1, 200)
+    if not isinstance(p["rois"], list) or not 1 <= len(p["rois"]) <= 32:
+        raise ValueError("Give 1–32 HRTEM ROIs")
+    rows = []
+    for box in p["rois"]:
+        patch = crop(image, box)
+        ny, nx = patch.shape
+        if min(nx, ny) < 16 or max(nx, ny) > 1024:
+            raise ValueError("HRTEM ROI dimensions must be 16–1024 pixels")
+        fft_size = max(512, 2**int(np.ceil(np.log2(max(nx, ny)))))
+        fx, fy = np.meshgrid(np.fft.fftfreq(fft_size), np.fft.fftfreq(fft_size))
+        k = np.hypot(fx, fy)
+        band = (k >= max(factor / high, cycles / min(nx, ny))) & (k <= factor / low)
+        band &= (fy > 0) | ((fy == 0) & (fx > 0))
+        data = (patch - patch.mean()) * np.outer(np.hanning(ny), np.hanning(nx))
+        power = np.abs(np.fft.fft2(data, s=(fft_size, fft_size))) ** 2
+        if not band.any() or not power[band].any():
+            rows.append(dict(roi=box, status="unresolved", reason="No signal in the resolved frequency band"))
+            continue
+        m = np.unravel_index(np.argmax(np.where(band, power, -1)), power.shape)
+        median = float(np.median(power[band]))
+        ratio = float(power[m] / median) if median > 0 else None
+        if ratio is None or ratio < confidence:
+            rows.append(dict(roi=box, status="unresolved", reason="Insufficient FFT peak-to-background ratio"))
+            continue
+        spacing = factor / k[m]
+        uncertainty = spacing * np.hypot(scale["uncertainty_nm_per_px"] / factor, .5 / (min(nx, ny) * k[m]))
+        rows.append(dict(roi=box, status="measured", d_A=float(10 * spacing), uncertainty_d_A=float(10 * uncertainty),
+                         projected_normal_deg=float(np.rad2deg(np.arctan2(fy[m], fx[m])) % 180),
+                         peak_to_median=ratio, frequency_cycles_per_px=float(k[m])))
+    return dict(method="windowed_fft_isotropic_pixels", calibration=scale, fringes=rows,
+                exposed_facet_status="unresolved_without_indexing_zone_axis_and_surface_boundary",
+                scope="projected fringe spacings and directions")
+
+
+def count_maps(raw):
+    stream = BytesIO(raw)
+    if stream.read(6) != b"\x93NUMPY":
+        raise ValueError("Instrument EDS requires an aligned nonnegative NPY count cube")
+    version = np.lib.format.read_magic(BytesIO(raw))
+    stream.seek(8)
+    if version not in ((1, 0), (2, 0)):
+        raise ValueError("Use NPY 1.0 or 2.0")
+    header = np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0
+    shape, _, dtype = header(stream)
+    if (len(shape) != 3 or any(x < 1 for x in shape) or np.prod(shape, dtype=object) > 4_000_000
+            or dtype.kind not in "uif" or dtype.itemsize > 8 or stream.tell() + dtype.itemsize * np.prod(shape) != len(raw)):
+        raise ValueError("Unbounded or malformed EDS count cube")
+    cube = np.load(BytesIO(raw), allow_pickle=False)
+    if not np.isfinite(cube).all() or np.any(cube < 0):
+        raise ValueError("EDS count channels need finite nonnegative values")
+    return cube
+
+
+def display_maps(raw, panels):
+    image = gray_image(raw, color=True)
+    maps = []
+    for panel in panels:
+        fields(panel, "roi", "signal", "background")
+        channels = panel["signal"] + panel["background"]
+        if not channels or not panel["signal"] or not panel["background"] or any(type(k) is not int or k not in range(3) for k in channels):
+            raise ValueError("Specify one or more signal and background RGB channels")
+        patch = crop(image, panel["roi"])
+        maps.append(np.maximum(0, patch[:, :, panel["signal"]].min(axis=2)
+                               - patch[:, :, panel["background"]].max(axis=2)))
+    return maps
+
+
+def projected_iou(a, b, shift_limit):
+    values = []
+    for dx in range(-shift_limit, shift_limit + 1, max(1, shift_limit)):
+        for dy in range(-shift_limit, shift_limit + 1, max(1, shift_limit)):
+            h, w = a.shape
+            if abs(dx) >= w or abs(dy) >= h:
+                continue
+            aa = a[max(0, dy):min(h, h+dy), max(0, dx):min(w, w+dx)]
+            bb = b[max(0, -dy):min(h, h-dy), max(0, -dx):min(w, w-dx)]
+            union = np.count_nonzero(aa | bb)
+            if union:
+                values.append(float(np.count_nonzero(aa & bb)/union))
+    nominal = float(np.count_nonzero(a & b) / np.count_nonzero(a | b))
+    return dict(iou=nominal, iou_translation_sensitivity=[min(values), max(values)])
+
+
+def elemental(raw, source, p):
+    fields(p, "elements", "panels", "thresholds_q95", "registration", "registration_sigma_px")
+    from .contracts import string
+
+    elements = p["elements"]
+    if (not isinstance(elements, list) or not 2 <= len(elements) <= 8
+            or any(not isinstance(v, str) or not re.fullmatch(r"[A-Z][a-z]?", v) for v in elements)
+            or len(set(elements)) != len(elements)):
+        raise ValueError("Supply distinct elemental channel names")
+    string(p["registration"])
+    error = number(p["registration_sigma_px"], -1e-30, 128)
+    if source == "published_figure" and isinstance(p["panels"], list) and len(p["panels"]) == len(elements):
+        maps = display_maps(raw, p["panels"])
+    elif source == "instrument_data" and p["panels"] is None:
+        maps = list(count_maps(raw))
+    else:
+        raise ValueError("EDS representation and channel map settings differ")
+    if len(maps) != len(elements) or len({a.shape for a in maps}) != 1 or any(min(a.shape) < 3 for a in maps):
+        raise ValueError("Supply shape-matched registered EDS channels")
+    if not isinstance(p["thresholds_q95"], list) or not 2 <= len(p["thresholds_q95"]) <= 8:
+        raise ValueError("Supply threshold sensitivity values")
+    thresholds = [number(x, 0, 1) for x in p["thresholds_q95"]]
+    levels = [float(np.quantile(x, .95)) for x in maps]
+    if any(level <= 0 for level in levels):
+        raise Blocked("Elemental channel has an unresolved upper intensity quantile")
+    masks = []
+    for t in thresholds:
+        binary = [x >= t * level for x, level in zip(maps, levels, strict=True)]
+        overlap = []
+        for i, a in enumerate(binary):
+            for j, b in enumerate(binary[:i]):
+                overlap.append(dict(elements=[elements[j], elements[i]], **projected_iou(a, b, int(np.ceil(error)))))
+        masks.append(dict(threshold_fraction_q95=t, masks=[dict(element=name, support_fraction=float(np.mean(x)))
+                          for name, x in zip(elements, binary, strict=True)], overlaps=overlap))
+    return dict(method="registered_channel_relative_segmentation", shape_px=list(maps[0].shape),
+                thresholds=masks, registration=p["registration"], registration_sigma_px=error,
+                scope="projected display signal" if source == "published_figure" else "projected count-channel signals",
+                interface_status="unresolved_in_three_dimensions")
+
+
+def diameter_summary(values, uncertainty, units="nm"):
+    if not len(values):
+        raise Blocked("No bounded particle measurements")
+    return dict(n=len(values), units=units, quantiles=np.quantile(values, [.1, .5, .9]).tolist(),
+                sigma_per_object=uncertainty, scope="number-weighted projected area-equivalent diameter")
+
+
+def particles(raw, representation, p):
+    from scipy.ndimage import label
+
+    if representation == "reviewed_measurement":
+        fields(p)
+        table = raw.decode("utf-8-sig")
+        if not table.startswith("diameter_nm,uncertainty_nm\n"):
+            raise ValueError("Expected diameter_nm,uncertainty_nm CSV header")
+        a = np.loadtxt(StringIO(table), delimiter=",", skiprows=1, ndmin=2)
+        if a.shape[1] != 2 or not 1 <= len(a) <= 50_000 or not np.isfinite(a).all() or np.any(a <= 0):
+            raise ValueError("Expected finite positive diameters and uncertainties")
+        return dict(method="reviewed_particle_table", **diameter_summary(a[:, 0], a[:, 1].tolist()))
+    fields(p, "calibration", "fields", "min_area_px", "threshold_delta")
+    image = gray_image(raw)
+    scale = calibration(p["calibration"], image)
+    delta = number(p["threshold_delta"], 0, 1e6)
+    minimum = p["min_area_px"]
+    if type(minimum) is not int or minimum < 2 or not isinstance(p["fields"], list) or not 1 <= len(p["fields"]) <= 32:
+        raise ValueError("Expected minimum component area and 1–32 distinct fields")
+    unique_regions = set()
+    scans = []
+    for field in p["fields"]:
+        fields(field, "roi", "cutoff", "polarity")
+        patch = crop(image, field["roi"])
+        region = tuple(field["roi"])
+        for x0, y0, x1, y1 in unique_regions:
+            if min(x1, region[2]) > max(x0, region[0]) and min(y1, region[3]) > max(y0, region[1]):
+                raise ValueError("Particle fields overlap")
+        unique_regions.add(region)
+        cutoff = number(field["cutoff"], 0, 1e9)
+        if field["polarity"] not in ("bright", "dark"):
+            raise ValueError("Declare bright or dark objects")
+        counts = []
+        for value in (cutoff - delta, cutoff, cutoff + delta):
+            components, n = label(patch >= value if field["polarity"] == "bright" else patch <= value)
+            sizes = np.bincount(components.ravel(), minlength=n+1)
+            excluded = np.unique(np.r_[components[0, :], components[-1, :], components[:, 0], components[:, -1], 0])
+            admitted = sizes >= minimum
+            admitted[excluded] = False
+            if np.count_nonzero(admitted) > 10_000:
+                raise Blocked("Particle components exceed the per-field reporting limit")
+            measured = 2 * np.sqrt(sizes[admitted] / np.pi) * scale["nm_per_px"]
+            counts.append(dict(threshold=value, diameter_nm=measured.tolist(), edge_components=len(excluded)-1))
+        scans.append(dict(roi=field["roi"], sensitivity=counts))
+    values = [value for scan in scans for value in scan["sensitivity"][1]["diameter_nm"]]
+    if len(values) > 50_000:
+        raise Blocked("Particle components exceed the total reporting limit")
+    uncertainty = [v * scale["uncertainty_nm_per_px"] / scale["nm_per_px"] for v in values]
+    return dict(method="connected_component_area_equivalent_diameter", calibration=scale,
+                fields=scans, n_fields=len(scans),
+                **diameter_summary(values, uncertainty),
+                uncertainty_scope="per-object calibration; segmentation sensitivity retained by threshold and field")

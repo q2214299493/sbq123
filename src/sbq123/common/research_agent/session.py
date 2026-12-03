@@ -7,6 +7,7 @@ from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes, sh
 from sbq123.common.evidence.trust import project_document
 from . import planning, session_store, session_tasks
 from .contracts import Blocked, decode, fields, identifier, string
+from .experimental_evidence import inventory
 from .planning_contract import ids
 from .state import handle_proposal, initial, observe, read_requested
 from .tools import Case, bounded_bytes
@@ -254,6 +255,14 @@ def extend_case(state, case, filename):
         raise ValueError("Case update changes the research goal or initial tasks")
     if case.kind == "scoped_research" and (new.kind != case.kind or new.question != case.question):
         raise ValueError("Case update changes the scoped research question")
+    if new.experiment != case.experiment:
+        if (not case.experiment or not new.experiment
+                or new.experiment["specimen"] != case.experiment["specimen"]):
+            raise ValueError("Case update changes the experimental specimen")
+        previous = inventory(case.source_path, case.experiment)
+        amended_book = inventory(new.source_path, new.experiment)
+        if any(amended_book.get(key) != row for key, row in previous.items()):
+            raise ValueError("Case update changes a reviewed characterization identity")
     if new.planning["dependencies"] != case.planning["dependencies"]:
         raise ValueError("Case update changes existing research dependencies")
     requirements = case.planning["requirements"]

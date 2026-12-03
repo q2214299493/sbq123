@@ -4,6 +4,7 @@ from pathlib import Path
 from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes, sha256_file
 from .contracts import Blocked, decode, fields, identifier, string
 
+from .experimental_evidence import EXPERIMENTAL, admit, artifact_ref, specimen_identity
 from .planning_contract import CATEGORIES, findings, planning_case
 
 MAX_BYTES = 65536
@@ -30,7 +31,13 @@ class Case:
         self.kind = case.get("kind") if isinstance(case, dict) else None
         scoped = self.kind == SCOPED
         optional = (["planning"] if adaptive else []) + (["question"] if scoped else [])
-        fields(case, "kind", "goal", "tasks", "evidence", *optional)
+        experimental = scoped and isinstance(case, dict) and "experiment" in case
+        fields(case, "kind", "goal", "tasks", "evidence", *optional, *(["experiment"] if experimental else []))
+        self.experiment = case.get("experiment")
+        if experimental:
+            fields(self.experiment, "specimen", "inventory")
+            specimen_identity(self.experiment["specimen"])
+            artifact_ref(self.experiment["inventory"])
         if self.kind != "synthetic" and not (scoped and adaptive):
             raise ValueError("Expected a synthetic case or adaptive scoped research")
         self.question = string(case["question"]) if scoped else None
@@ -71,6 +78,11 @@ class Case:
             has_cost = isinstance(doc, dict) and "resource_notes" in doc
             scoped = isinstance(doc, dict) and doc.get("kind") == SCOPED
             optional = (["resource_notes"] if has_cost else []) + (["sources"] if scoped else [])
+            experimental = isinstance(doc, dict) and doc.get("kind") == EXPERIMENTAL
+            if experimental != (self.experiment is not None):
+                raise Blocked("Experimental evidence must use an exact reviewed sample and acquisition inventory")
+            if experimental:
+                optional.append("characterizations")
             fields(doc, "kind", "text", "findings", *optional)
             extra["findings"] = findings(doc, self.planning["requirements"])
             notes = doc.get("resource_notes", {})
@@ -80,7 +92,10 @@ class Case:
         else:
             fields(doc, "kind", "text")
         kind = doc["kind"]
-        if kind == SCOPED and self.kind == SCOPED:
+        if kind == EXPERIMENTAL and self.experiment is not None:
+            extra["characterizations"] = [row for row, _ in admit(self, doc["characterizations"])]
+            extra["inventory_sha256"] = self.experiment["inventory"]["sha256"]
+        elif kind == SCOPED and self.kind == SCOPED:
             extra["sources"] = self.verify_sources(doc["sources"])
         elif kind != "synthetic":
             raise Blocked("Unexpected evidence class")

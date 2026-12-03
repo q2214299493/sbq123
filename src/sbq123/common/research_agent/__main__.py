@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from . import atomistic, atomistic_qualification, session_commands, structure_assessment
+from . import atomistic, atomistic_qualification, characterization, session_commands, structure_assessment
 from .contracts import Blocked
 from .loop import run
 from .model_adapter import doctor
@@ -18,6 +18,7 @@ def main():
     atomistic.arguments(commands, "construct-atomistic")
     structure_assessment.arguments(commands)
     atomistic_qualification.arguments(commands)
+    characterization.arguments(commands)
     diag = commands.add_parser("doctor")
     diag.add_argument("--model-config", required=True, type=Path)
     launch = commands.add_parser("run")
@@ -38,6 +39,8 @@ def main():
             action.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "characterize":
+            return characterization.cli(args)
         if args.command == "assess-structures":
             return structure_assessment.cli(args)
         if args.command == "qualify-atomistic":

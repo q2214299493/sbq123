@@ -56,3 +56,12 @@ def check_proposal(msg, rows):
             raise Blocked("Retaining this candidate requires purpose-specific qualification")
         if action == "investigate_transformed_geometry" and row["site_relationship"] != "migrated":
             raise Blocked("A transformation requires mapped final geometry")
+
+
+def experimental_decision(comparisons):
+    """Qualify the scope of an unrelaxed experimental structure hypothesis."""
+    statuses = {row["status"] for row in comparisons.values()}
+    outcome = ("rejected" if "inconsistent" in statuses else
+               "consistent_hypothesis" if "consistent" in statuses else "unresolved")
+    return dict(outcome=outcome, purpose="exploratory_structure_comparison",
+                geometry_validated=True, scientifically_qualified_for_dft=False, execution_authorization=[])
