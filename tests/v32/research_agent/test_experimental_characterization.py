@@ -32,13 +32,13 @@ def spectroscopy(modality, observation):
     return modality, "reviewed_measurement", json.dumps(observation).encode(), {}
 
 
-def make_case(tmp, monkeypatch, channels, change=lambda book: None):
+def make_case(tmp, monkeypatch, channels, change=lambda book: None, *, specimen=SPECIMEN):
     inputs = tmp / "input"
     inputs.mkdir()
     acquisitions, measurements = {}, {}
     for name, (modality, representation, raw, settings) in channels.items():
         acquisition = save(inputs, name + ".dat", raw)
-        acquisitions[name] = dict(specimen=deepcopy(SPECIMEN), modality=modality, representation=representation,
+        acquisitions[name] = dict(specimen=deepcopy(specimen), modality=modality, representation=representation,
                                   relationship="measured_on", artifact=acquisition,
                                   review=dict(reviewer="test operator", source_locator="identifiable test ROI"))
         measurements[name] = dict(evidence="obs", acquisition=name, settings=settings)
@@ -52,7 +52,7 @@ def make_case(tmp, monkeypatch, channels, change=lambda book: None):
         tasks=dict(task="Test the measured constraints"), evidence=dict(obs=record),
         planning=dict(requirements=dict(acquired="Acquisition reviewed"), dependencies=dict(task=["acquired"]),
                       batches=[["obs"]]),
-        experiment=dict(specimen=SPECIMEN, inventory=inventory),
+        experiment=dict(specimen=specimen, inventory=inventory),
     ))
     trust = save(inputs, "trust.json", dict(format="sbq123-project-trust/1", project="control",
                  records=[dict(kind="experimental_inventory", id="review", sha256=inventory["sha256"],
@@ -103,6 +103,131 @@ def test_relationship_acquisition_and_treatment_negative(tmp_path, monkeypatch, 
     inputs, _ = make_case(tmp_path, monkeypatch, dict(data=("hrtem", "instrument_data", b"original", {})), mutation)
     with pytest.raises(Blocked, match=message):
         read_case(inputs)
+
+
+def test_publication_sample_is_admitted_without_implying_batch(tmp_path, monkeypatch):
+    specimen = {k: v for k, v in SPECIMEN.items() if k != "batch_id"}
+    specimen["publication_identity"] = dict(doi="10.1000/test", sample_label="Published specimen A")
+    channels = dict(saed=spectroscopy("saed", dict(observable="interplanar_spacing", value=2.1,
+                                                    uncertainty=.02, unit="A", locator="Figure 2a", method="indexing")),
+                    xafs=spectroscopy("xafs", dict(observable="bond_length", value=2.2,
+                                                    uncertainty=.03, unit="A", locator="Figure 3", method="EXAFS")))
+
+    def bind_locators(book):
+        for key, row in book.items():
+            row["review"]["source_locator"] = f"https://doi.org/10.1000/test specimen A {key}"
+
+    inputs, plan = make_case(tmp_path, monkeypatch, channels, bind_locators, specimen=specimen)
+    result = execute(tmp_path, inputs, plan)
+    pair, = result["evidence_relationships"]
+    assert pair["outcome"] == "COMPATIBLE"
+    assert pair["claims"]["same_specimen"] == pair["claims"]["same_source"] == "same"
+    assert pair["claims"]["same_batch"] == "unknown"
+    assert pair["claims"]["structural_compatibility"] == "unknown"
+    assert result["execution_authorization"] == []
+    assert result["production_status"] == "AWAITING_APPROVAL"
+    monkeypatch.delenv("SBQ123_PROJECT_TRUST_STORE")
+    monkeypatch.delenv("SBQ123_PROJECT_TRUST_SHA256")
+    with pytest.raises(Blocked, match="separate operator review"):
+        read_case(inputs)
+
+
+@pytest.mark.parametrize("issue", ["missing_locator", "different_publication_sample", "missing_identity"])
+def test_publication_identity_cannot_override_acquisition_binding(tmp_path, monkeypatch, issue):
+    specimen = {k: v for k, v in SPECIMEN.items() if k != "batch_id"}
+    if issue != "missing_identity":
+        specimen["publication_identity"] = dict(doi="10.1000/test", sample_label="A")
+
+    def issue_with_row(book):
+        if issue == "different_publication_sample":
+            book["data"]["specimen"]["publication_identity"]["sample_label"] = "B"
+            book["data"]["review"]["source_locator"] = "https://doi.org/10.1000/test Figure 3"
+
+    inputs, _ = make_case(tmp_path, monkeypatch, dict(data=("hrtem", "instrument_data", b"original", {})),
+                          issue_with_row, specimen=specimen)
+    with pytest.raises(Blocked, match="acquisition locator|does not belong|batch_id"):
+        read_case(inputs)
+
+
+@pytest.mark.parametrize("change,shared,expected,claim,value", [
+    (None, False, "UNCERTAIN", "same_batch", "unknown"),
+    ("batch", True, "CONFLICTED", "same_batch", "distinct"),
+    ("state", True, "CONFLICTED", "same_treatment", "distinct"),
+    ("material", False, "CONFLICTED", "same_material", "distinct"),
+    ("phase", True, "CONFLICTED", "structural_compatibility", "distinct"),
+    ("morphology", True, "CONFLICTED", "structural_compatibility", "distinct"),
+    ("different_scope", True, "COMPATIBLE", "structural_compatibility", "unknown"),
+])
+def test_compatibility_does_not_conflate_distinct_claims(change, shared, expected, claim, value):
+    from sbq123.common.research_agent.experimental_evidence import assess_relationship
+
+    left = dict(specimen=deepcopy(SPECIMEN), artifact=dict(sha256="a" * 64, origin="local record"),
+                review=dict(source_locator="local record"),
+                comparison=dict(scope="indexed feature in film", material="Ni alloy", phase="fcc"))
+    right = deepcopy(left)
+    if change == "batch":
+        right["specimen"]["batch_id"] = "Batch-B"
+    if change == "state":
+        right["specimen"].update(state="annealed", treatments=SPECIMEN["treatments"][:1])
+    if change == "material":
+        right["comparison"]["material"] = "Cu alloy"
+    if change in ("phase", "different_scope"):
+        right["comparison"]["phase"] = "bcc"
+    if change == "different_scope":
+        right["comparison"]["scope"] = "separate substrate"
+    if change == "morphology":
+        left["comparison"]["morphology"], right["comparison"]["morphology"] = "plate", "needle"
+    assessed = assess_relationship(left, right, [], [], shared_inventory=shared)
+    assert assessed["outcome"] == expected
+    assert assessed["claims"][claim] == value
+    assert any(row["claim"] == "same_artifact_bytes" for row in assessed["supporting_evidence"])
+
+
+@pytest.mark.parametrize("second,expected", [(2.02, "same"), (2.24, "distinct")])
+def test_scoped_quantitative_disagreement_gates_modeling(tmp_path, monkeypatch, second, expected):
+    def row(value, locator):
+        return spectroscopy("saed", dict(observable="interplanar_spacing", value=value, uncertainty=.01,
+                                         unit="A", locator=locator, method="SAED indexing"))
+
+    def bind_scope(book):
+        for entry in book.values():
+            entry["comparison"] = dict(scope="identified experimental film", feature="same indexed hkl")
+
+    inputs, plan = make_case(tmp_path, monkeypatch, dict(first=row(2.0, "first"), second=row(second, "second")), bind_scope)
+    if expected == "distinct":
+        plan["candidates"] = [{"id": "unreachable_without_resolving_conflict"}]
+    result = execute(tmp_path, inputs, plan)
+    pair, = result["evidence_relationships"]
+    assert pair["claims"]["same_specimen"] == "same"
+    assert pair["claims"]["structural_compatibility"] == expected
+    assert pair["outcome"] == ("COMPATIBLE" if expected == "same" else "CONFLICTED")
+    assert result["modeling_admission"] == ("admitted_evidence_scope" if expected == "same" else "conflicted_evidence")
+    assert len(result["constraints"]) == 2
+
+
+def test_cross_case_comparison_keeps_separate_model_inputs(tmp_path, monkeypatch):
+    stores = []
+    plans = []
+    for key, batch, value in (("first", "Batch-A", 2.0), ("second", "Batch-B", 2.01)):
+        parent = tmp_path / key
+        parent.mkdir()
+        signal = spectroscopy("saed", dict(observable="interplanar_spacing", value=value, uncertainty=.02,
+                                              unit="A", locator=key, method="SAED"))
+        specimen = dict(SPECIMEN, batch_id=batch)
+        inputs, plan = make_case(parent, monkeypatch, dict(signal=signal), specimen=specimen)
+        stores.extend(dict(row, id=key) for row in json.loads((inputs / "trust.json").read_bytes())["records"])
+        save(inputs, "plan.json", plan)
+        plans.append((inputs / "case.json", inputs / "plan.json"))
+    trust = save(tmp_path, "combined-trust.json", dict(format="sbq123-project-trust/1", project="control", records=stores))
+    monkeypatch.setenv("SBQ123_PROJECT_TRUST_STORE", str(tmp_path / trust["file"]))
+    monkeypatch.setenv("SBQ123_PROJECT_TRUST_SHA256", trust["sha256"])
+    result = run(*plans[0], tmp_path / "compare", compare_with=plans[1])
+    pair, = result["cross_case_relationships"]["relationships"]
+    assert pair["outcome"] == "UNCERTAIN"
+    assert pair["claims"]["same_batch"] == "unknown"
+    assert pair["left_sha256"] != pair["right_sha256"]
+    constraint, = result["constraints"].values()
+    assert constraint["value"] == 2.0
 
 
 def png(array):

@@ -1,12 +1,13 @@
 """Experimental characterization through the existing Research Case and Atomistic Strategy."""
 from importlib.metadata import PackageNotFoundError, version
+from itertools import combinations, product
 from pathlib import Path
 import json
 from shutil import rmtree
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json, write_json_exclusive
 from .contracts import Blocked, decode, fields, identifier, string
-from .experimental_evidence import admit
+from .experimental_evidence import admit, assess_relationship
 from .tools import Case, bounded_bytes
 
 
@@ -157,7 +158,7 @@ def candidate_models(out, root, proposals, references, constraints):
     return results
 
 
-def run(case_path, plan_path, output):
+def read_plan(case_path, plan_path):
     case = Case(case_path)
     if not case.experiment:
         raise Blocked("No admitted experimental specimen and reviewed inventory")
@@ -166,14 +167,50 @@ def run(case_path, plan_path, output):
     plan = fields(decode(raw), "schema", "case_sha256", "measurements", "references", "candidates")
     if plan["schema"] != "sbq123-experimental-model-plan/1" or plan["case_sha256"] != case.digest:
         raise Blocked("Characterization plan is bound to another Research Case")
+    return case, plan_path, raw, plan
+
+
+def comparisons(left, left_constraints, right=None, right_constraints=None, *, shared_inventory):
+    pairs = (combinations(left.items(), 2) if right is None else product(left.items(), right.items()))
+    by_left = {key: [] for key in left}
+    by_right = by_left if right is None else {key: [] for key in right}
+    for constraints, grouped in ((left_constraints, by_left), (right_constraints or {}, by_right)):
+        for item in constraints.values():
+            grouped[item["measurement"]].append(item)
+    return [dict(left=key_a, right=key_b,
+                 left_acquisition=a["acquisition"]["id"], right_acquisition=b["acquisition"]["id"],
+                 left_sha256=a["acquisition"]["artifact"]["sha256"], right_sha256=b["acquisition"]["artifact"]["sha256"],
+                 **assess_relationship(a["acquisition"], b["acquisition"], by_left[key_a], by_right[key_b],
+                                       shared_inventory=shared_inventory))
+            for (key_a, a), (key_b, b) in pairs]
+
+
+def run(case_path, plan_path, output, *, compare_with=None):
+    case, plan_path, raw, plan = read_plan(case_path, plan_path)
     out = Path(output).resolve()
-    if out.is_relative_to(case.path.parent) or out.is_relative_to(plan_path.parent):
+    input_dirs = [case.path.parent, plan_path.parent]
+    other = None
+    if compare_with is not None:
+        other, other_path, other_raw, other_plan = read_plan(*compare_with)
+        input_dirs.extend([other.path.parent, other_path.parent])
+    if any(out.is_relative_to(directory) for directory in input_dirs):
         raise ValueError("Choose a fresh output path outside the input directories")
     recorded, constraints, excluded = measurements(case, plan["measurements"])
+    observed = recorded | excluded
+    relationships = comparisons(observed, constraints, shared_inventory=True)
+    conflicted = any(row["outcome"] == "CONFLICTED" for row in relationships)
+    cross_case = None
+    if other is not None:
+        other_records, other_constraints, other_excluded = measurements(other, other_plan["measurements"])
+        cross_case = dict(case_sha256=other.digest, plan_sha256=sha256_bytes(other_raw),
+                          inventory_sha256=other.experiment["inventory"]["sha256"], relationships=comparisons(
+                              observed, constraints, other_records | other_excluded, other_constraints,
+                              shared_inventory=case.experiment["inventory"]["sha256"] == other.experiment["inventory"]["sha256"]))
     out.mkdir()
     published = False
     try:
-        candidates = candidate_models(out, plan_path.parent, plan["candidates"], plan["references"], constraints)
+        candidates = {} if conflicted else candidate_models(
+            out, plan_path.parent, plan["candidates"], plan["references"], constraints)
         viable = [key for key, row in candidates.items() if row["qualification"]["outcome"] == "consistent_hypothesis"]
         dependencies = {}
         for name in ("sbq123-common", "ase", "numpy", "scipy", "Pillow"):
@@ -185,6 +222,8 @@ def run(case_path, plan_path, output):
             schema="sbq123-experimental-model-result/1", case_sha256=case.digest, plan_sha256=sha256_bytes(raw),
             inventory_sha256=case.experiment["inventory"]["sha256"], specimen=case.experiment["specimen"],
             dependencies=dependencies, measurements=recorded, unresolved_measurements=excluded,
+            evidence_relationships=relationships, cross_case_relationships=cross_case,
+            modeling_admission="conflicted_evidence" if conflicted else "admitted_evidence_scope",
             constraints=constraints, candidates=candidates, retained_alternatives=viable, rejected_alternatives=[
                 key for key, row in candidates.items() if row["qualification"]["outcome"] == "rejected"],
             structure_identification="unresolved", execution_authorization=[], production_status="AWAITING_APPROVAL",
@@ -202,16 +241,22 @@ def arguments(commands):
     action.add_argument("--case", required=True, type=Path)
     action.add_argument("--plan", required=True, type=Path)
     action.add_argument("--out", required=True, type=Path)
+    action.add_argument("--compare-case", type=Path, help="Compare a second reviewed case without pooling its evidence")
+    action.add_argument("--compare-plan", type=Path, help="Hash-bound measurement plan for the comparison case")
 
 
 def cli(args):
+    if (args.compare_case is None) != (args.compare_plan is None):
+        raise ValueError("Supply both --compare-case and --compare-plan")
+    compare_with = (args.compare_case, args.compare_plan) if args.compare_case else None
     try:
-        result = run(args.case, args.plan, args.out)
+        result = run(args.case, args.plan, args.out, compare_with=compare_with)
     except ModuleNotFoundError as exc:
         if exc.name in ("scipy", "PIL", "ase"):
             raise Blocked("Install the common wheel characterization and geometry extras for this operation") from exc
         raise
-    print(json.dumps(dict(status="COMPLETED" if result["measurements"] else "BLOCKED",
+    allowed = result["measurements"] and result["modeling_admission"] != "conflicted_evidence"
+    print(json.dumps(dict(status="COMPLETED" if allowed else "BLOCKED",
                           measurements=len(result["measurements"]), alternatives=result["retained_alternatives"],
                           production_status=result["production_status"])))
-    return 0 if result["measurements"] else 2
+    return 0 if allowed else 2
