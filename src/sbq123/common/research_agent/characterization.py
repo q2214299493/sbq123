@@ -63,7 +63,9 @@ def constraints_for(key, modality, result):
         rows = result["peaks"] if modality == "xrd" else result["fringes"]
         kind = "diffraction_spacing" if modality == "xrd" else "fringe_spacing"
         return {f"{key}/{i}": dict(kind=kind, value=row["d_A"], uncertainty=row["uncertainty_d_A"], units="A",
-                                   **({"normal_deg": row["projected_normal_deg"]} if kind == "fringe_spacing" else {}))
+                                   **(dict(normal_deg=row["projected_normal_deg"],
+                                           uncertainty_normal_deg=row["uncertainty_projected_normal_deg"])
+                                      if kind == "fringe_spacing" else {}))
                 for i, row in enumerate(rows) if "d_A" in row}
     if modality == "stem_eds":
         rows = result["thresholds"]
@@ -71,17 +73,12 @@ def constraints_for(key, modality, result):
                                  scope=result["scope"], uncertainty=dict(registration_sigma_px=result["registration_sigma_px"],
                                                                          threshold_checks=rows))}
     if modality == "particle_size":
+        sensitivity = 0
         if "fields" in result:
-            threshold_medians = []
-            for column in range(3):
-                diameters = [v for scan in result["fields"] for v in scan["sensitivity"][column]["diameter_nm"]]
-                if not diameters:
-                    return {}
-                from statistics import median
-                threshold_medians.append(median(diameters))
-            sensitivity = max(abs(v - result["quantiles"][1]) for v in threshold_medians)
-        else:
-            sensitivity = 0
+            threshold = result["threshold_sensitivity"]
+            if threshold["status"] != "resolved":
+                return {}
+            sensitivity = max(abs(v - result["quantiles"][1]) for v in threshold["medians_nm"])
         return {f"{key}/0": dict(kind="particle_diameter", value=result["quantiles"][1], units="nm",
                                  uncertainty=max(result["sigma_per_object"]) + sensitivity,
                                  quantiles_nm=result["quantiles"], population_claim="unresolved_sampling_uncertainty")}

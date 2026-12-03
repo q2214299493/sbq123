@@ -8,25 +8,27 @@ EXPERIMENTAL = "experimental_characterization"
 MODALITIES = frozenset(("xrd", "hrtem", "stem_eds", "particle_size", "xps", "xafs", "raman", "ftir", "saed", "bet", "composition"))
 REPRESENTATIONS = frozenset(("instrument_data", "published_figure", "reviewed_measurement"))
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
+PLACEHOLDERS = frozenset(('unknown', 'unavailable', 'n/a', 'none', 'tbd'))
 
 
 def specimen_identity(specimen):
     fields(specimen, "sample_id", "batch_id", "precursors", "state", "treatments")
     for key in ("sample_id", "batch_id", "state"):
-        if string(specimen[key]).strip().casefold() in {"unknown", "unavailable", "n/a", "none", "tbd"}:
+        if string(specimen[key]).strip().casefold() in PLACEHOLDERS:
             raise Blocked("Missing verified specimen field: " + key)
     precursors, treatments = specimen["precursors"], specimen["treatments"]
     if not isinstance(precursors, list) or not 1 <= len(precursors) <= 16:
         raise ValueError("Declare one or more precursor identities, including an explicit as-received reference if applicable")
     for precursor in precursors:
-        string(precursor)
+        if string(precursor).strip().casefold() in PLACEHOLDERS:
+            raise Blocked("Missing verified precursor identity")
     if not isinstance(treatments, list) or len(treatments) > 16:
         raise ValueError("Declare the ordered treatment history")
     operations = []
     for treatment in treatments:
         fields(treatment, "operation", "conditions")
         operations.append(identifier(treatment["operation"]).lower())
-        if string(treatment["conditions"]).strip().casefold() in {"unknown", "unavailable", "n/a", "none", "tbd"}:
+        if string(treatment["conditions"]).strip().casefold() in PLACEHOLDERS:
             raise Blocked("Missing treatment conditions: " + treatment["operation"])
     for operation, stem in (("reduction", "reduc"), ("annealing", "anneal")):
         if stem in specimen["state"].lower() and not any(op.startswith(stem) for op in operations):

@@ -106,6 +106,13 @@ def lattice(raw, p):
             rows.append(dict(roi=box, status="unresolved", reason="No signal in the resolved frequency band"))
             continue
         m = np.unravel_index(np.argmax(np.where(band, power, -1)), power.shape)
+        # The unmasked FFT neighbors must fall away in both dimensions, including across index zero.
+        iy, ix = m
+        neighbors = [power[(iy + dy) % fft_size, (ix + dx) % fft_size]
+                     for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx]
+        if not all(power[m] > value for value in neighbors):
+            rows.append(dict(roi=box, status="unresolved", reason="No strict two-dimensional FFT peak"))
+            continue
         median = float(np.median(power[band]))
         ratio = float(power[m] / median) if median > 0 else None
         if ratio is None or ratio < confidence:
@@ -113,8 +120,11 @@ def lattice(raw, p):
             continue
         spacing = factor / k[m]
         uncertainty = spacing * np.hypot(scale["uncertainty_nm_per_px"] / factor, .5 / (min(nx, ny) * k[m]))
+        # Propagate independent half-bin resolutions of the native x/y FFT, not the padded grid.
+        angular = np.rad2deg(np.hypot(fy[m] * (.5 / nx), fx[m] * (.5 / ny)) / k[m]**2)
         rows.append(dict(roi=box, status="measured", d_A=float(10 * spacing), uncertainty_d_A=float(10 * uncertainty),
                          projected_normal_deg=float(np.rad2deg(np.arctan2(fy[m], fx[m])) % 180),
+                         uncertainty_projected_normal_deg=float(angular),
                          peak_to_median=ratio, frequency_cycles_per_px=float(k[m])))
     return dict(method="windowed_fft_isotropic_pixels", calibration=scale, fringes=rows,
                 exposed_facet_status="unresolved_without_indexing_zone_axis_and_surface_boundary",
@@ -217,15 +227,23 @@ def diameter_summary(values, uncertainty, units="nm"):
                 sigma_per_object=uncertainty, scope="number-weighted projected area-equivalent diameter")
 
 
+def measurement_csv(raw, header):
+    with StringIO(raw.decode("utf-8-sig"), newline=None) as stream:
+        first_line = stream.readline().strip()
+        data = stream.read()
+    if first_line and first_line != header:
+        raise ValueError("Expected " + header + " CSV header")
+    if not first_line or not data.strip():
+        raise ValueError("CSV contains no measurement data")
+    return np.loadtxt(StringIO(data), delimiter=",", ndmin=2)
+
+
 def particles(raw, representation, p):
     from scipy.ndimage import label
 
     if representation == "reviewed_measurement":
         fields(p)
-        table = raw.decode("utf-8-sig")
-        if not table.startswith("diameter_nm,uncertainty_nm\n"):
-            raise ValueError("Expected diameter_nm,uncertainty_nm CSV header")
-        a = np.loadtxt(StringIO(table), delimiter=",", skiprows=1, ndmin=2)
+        a = measurement_csv(raw, "diameter_nm,uncertainty_nm")
         if a.shape[1] != 2 or not 1 <= len(a) <= 50_000 or not np.isfinite(a).all() or np.any(a <= 0):
             raise ValueError("Expected finite positive diameters and uncertainties")
         return dict(method="reviewed_particle_table", **diameter_summary(a[:, 0], a[:, 1].tolist()))
@@ -261,11 +279,18 @@ def particles(raw, representation, p):
             measured = 2 * np.sqrt(sizes[admitted] / np.pi) * scale["nm_per_px"]
             counts.append(dict(threshold=value, diameter_nm=measured.tolist(), edge_components=len(excluded)-1))
         scans.append(dict(roi=field["roi"], sensitivity=counts))
-    values = [value for scan in scans for value in scan["sensitivity"][1]["diameter_nm"]]
+    sizes_by_threshold = [[v for scan in scans for v in scan["sensitivity"][i]["diameter_nm"]] for i in range(3)]
+    threshold_counts = [len(values) for values in sizes_by_threshold]
+    threshold_medians = [float(np.median(values)) if values else None for values in sizes_by_threshold]
+    sensitivity = dict(status="resolved" if all(threshold_counts) else "unresolved", counts=threshold_counts,
+                       medians_nm=threshold_medians)
+    values = sizes_by_threshold[1]
+    if not values:
+        raise Blocked("No bounded particle measurements at the nominal threshold; sensitivity unresolved")
     if len(values) > 50_000:
         raise Blocked("Particle components exceed the total reporting limit")
     uncertainty = [v * scale["uncertainty_nm_per_px"] / scale["nm_per_px"] for v in values]
     return dict(method="connected_component_area_equivalent_diameter", calibration=scale,
-                fields=scans, n_fields=len(scans),
+                fields=scans, n_fields=len(scans), threshold_sensitivity=sensitivity,
                 **diameter_summary(values, uncertainty),
                 uncertainty_scope="per-object calibration; segmentation sensitivity retained by threshold and field")

@@ -275,3 +275,183 @@ def test_imported_metal_geometry_rejects_species_relative_clash(tmp_path, monkey
     result = execute(tmp_path, inputs, plan)
     assert "overlaps" in result["candidates"]["clash"]["qualification"]["reason"]
     assert not (tmp_path / "output" / "clash").exists()
+
+
+
+@pytest.mark.parametrize("kind", ["reference", "particle", "interface"])
+def test_oxygen_fraction_requires_a_verified_slab_recipe(kind, tmp_path):
+    from ase import Atoms
+    from sbq123.common.research_agent.experimental_models import check_observation, prepare
+
+    with pytest.raises(Blocked, match="verified slab removal"):
+        prepare(tmp_path, dict(kind=kind, oxygen_sites=8), {})
+    model = Atoms("Ce4O7")
+    measurement = dict(kind="oxygen_vacancy_fraction", value=.125, uncertainty=.01)
+    result = check_observation(measurement, model, None, dict(kind=kind, oxygen_sites=8),
+                               dict(constraint="composition/0", model_sigma=.01))
+    assert result["status"] == "inapplicable"
+
+
+def stack_input(cell):
+    # Use explicit POSCAR text to preserve the audit inputs' signed axes.
+    cell_lines = "\n".join(" ".join(str(q) for q in v) for v in cell)
+    return f"interface\n1.0\n{cell_lines}\nNi\n1\nDirect\n0.2 0.3 0.5\n".encode()
+
+
+STACK_CELL = np.diag([4.0, 4.4, 18.0])
+STACK_RECIPE = dict(max_strain_fraction=.02, gap_A=2.4, shift_fractional=[0., 0.])
+
+
+@pytest.mark.parametrize("modification", ["left_hand", "tilted_c", "downward_double_flip", "sheared_ab"])
+def test_interface_rejects_incompatible_basis_before_stack(modification):
+    from sbq123.common.research_agent.experimental_models import stack_interface
+
+    upper = STACK_CELL.copy()
+    if modification == "left_hand":
+        upper[1] *= -1
+    elif modification == "tilted_c":
+        upper[2, 0] = 1.7
+    elif modification == "downward_double_flip":
+        upper[1:] *= -1
+    else:
+        upper[1, 0] = .9
+    with pytest.raises((Blocked, ValueError)):
+        stack_interface([stack_input(STACK_CELL), stack_input(upper)], [dict(format="vasp")]*2, STACK_RECIPE)
+
+
+def test_interface_accepts_proper_in_plane_rotation():
+    from sbq123.common.research_agent.experimental_models import stack_interface
+
+    phi = np.deg2rad(37.)
+    r = np.array([[np.cos(phi), np.sin(phi), 0], [-np.sin(phi), np.cos(phi), 0], [0, 0, 1]])
+    stack = stack_interface([stack_input(STACK_CELL), stack_input(STACK_CELL @ r)],
+                            [dict(format="vasp")]*2, STACK_RECIPE)
+    assert np.linalg.det(stack.cell) > 0 and stack.cell[2, 2] > 0
+    assert stack.positions[1, :2] == pytest.approx(stack.positions[0, :2])
+    assert np.ptp(stack.positions[:, 2]) == pytest.approx(2.4)
+
+
+FRINGE_SETTINGS = dict(calibration=dict(nm_per_px=.025, uncertainty_nm_per_px=.0005, reference="test calibration"),
+                       rois=[[0, 0, 160, 100]], d_range_nm=[.15, .28],
+                       minimum_peak_to_median=20, minimum_cycles=4)
+
+
+@pytest.mark.parametrize("degrees", [0, 27, 45, 74, 90])
+def test_hrtem_step_edge_has_no_strict_two_dimensional_peak(degrees):
+    from sbq123.common.research_agent.measurement_images import lattice
+
+    y, x = np.mgrid[:100, :160]
+    angle = np.deg2rad(degrees)
+    step = np.cos(angle) * (x - 79.5) + np.sin(angle) * (y - 49.5)
+    image = np.where(step >= 0, 230, 25).astype(np.uint8)
+    row, = lattice(png(image), FRINGE_SETTINGS)["fringes"]
+    assert row["status"] == "unresolved"
+
+
+def test_hrtem_periodic_fringe_carries_native_angular_resolution():
+    from sbq123.common.research_agent.characterization import constraints_for
+    from sbq123.common.research_agent.measurement_images import lattice
+
+    image = np.tile(125 + 70 * np.cos(2 * np.pi * np.arange(160) / 8), (100, 1)).astype(np.uint8)
+    result = lattice(png(image), FRINGE_SETTINGS)
+    row, = result["fringes"]
+    assert row["d_A"] == pytest.approx(2, abs=.02)
+    measured = row["uncertainty_projected_normal_deg"]
+    assert measured == pytest.approx(np.rad2deg(.5/(100*.125)))
+    assert constraints_for("fft", "hrtem", result)["fft/0"]["uncertainty_normal_deg"] == measured
+
+
+def test_facet_combines_independent_edge_and_fft_uncertainties():
+    from sbq123.common.research_agent.experimental_models import facet_result
+
+    ni = bulk("Ni", "fcc", a=3.52, cubic=True)
+    measured = dict(normal_deg=0, uncertainty_normal_deg=2.0)
+    review = dict(zone=[1,-1,0], edge_direction_deg=87, angle_sigma_deg=1., locator="test edge")
+    result = facet_result(measured, ni, [1,1,1], [1,1,1], review)
+    assert result["tolerance_2sigma"] == pytest.approx(2*np.sqrt(5))
+    assert result["status"] == "consistent"
+    assert facet_result(measured, ni, [1,1,1], [1,1,1], dict(review, edge_direction_deg=82))["status"] == "inconsistent"
+
+
+def test_particle_is_invariant_when_reference_atoms_move_by_lattice_vectors():
+    from sbq123.common.research_agent.experimental_models import particle
+
+    original = bulk("Au", "fcc", a=4.08, cubic=True)
+    shifted = original.copy()
+    shifted.positions += np.array([[7,-3,0],[0,4,-2],[-5,0,7],[4,3,-4]]) @ shifted.cell
+    positions = shifted.positions.copy()
+    recipe = dict(diameter_A=9.6, center_fractional=[.5,.5,.5])
+    result = particle(shifted, recipe)
+    expected = particle(original, recipe)
+    assert result.get_chemical_symbols() == expected.get_chemical_symbols()
+    assert np.allclose(result.positions, expected.positions)
+    assert np.array_equal(shifted.positions, positions)
+
+
+@pytest.mark.parametrize("placeholder", ["unknown", "Unavailable", "  N/A ", "none", "TBD"])
+def test_every_precursor_requires_identity(placeholder):
+    from sbq123.common.research_agent.experimental_evidence import specimen_identity
+
+    assert specimen_identity(dict(SPECIMEN, precursors=["known precursor", "known support"]))
+    with pytest.raises(Blocked, match="precursor"):
+        specimen_identity(dict(SPECIMEN, precursors=["known precursor", placeholder]))
+
+
+def test_particle_measurement_csv_accepts_crlf():
+    from sbq123.common.research_agent.measurement_images import particles
+
+    raw = b"diameter_nm,uncertainty_nm\n1.2,0.1\n2.0,0.2\n"
+    assert particles(raw.replace(b"\n", b"\r\n"), "reviewed_measurement", {}) == particles(
+        raw, "reviewed_measurement", {})
+
+
+def test_xrd_csv_accepts_crlf_and_reports_empty_input():
+    from sbq123.common.research_agent.diffraction import xrd
+
+    fixture, _ = profile(bulk("Ni", "fcc", a=3.52, cubic=True).cell, [[1,1,1],[2,0,0],[2,2,0]])
+    _, _, raw, params = fixture
+    assert xrd(raw.replace(b"\n", b"\r\n"), "instrument_data", params) == xrd(raw, "instrument_data", params)
+    for empty in (b"", b"two_theta_deg,intensity\r\n"):
+        with pytest.raises(ValueError, match="no measurement data"):
+            xrd(empty, "instrument_data", params)
+
+
+def test_xrd_display_reports_half_a_sample_angle():
+    from sbq123.common.research_agent.diffraction import display_profile
+
+    data = np.zeros((15, 30, 3), dtype=np.uint8)
+    data[5, :, 0] = 200
+    settings = dict(roi=[1,1,28,14], axis_ticks=[[0,10],[10,20],[20,30]],
+                    channel=0, contrast_min=40, minimum_coverage=.9)
+    x, _, meta = display_profile(png(data), settings)
+    assert meta["sampling_half_width_deg"] == pytest.approx((x[1]-x[0])/2)
+
+
+@pytest.mark.parametrize("nominal", [12, 60])
+def test_particle_threshold_unresolved_is_recorded_before_constraint(nominal):
+    from sbq123.common.research_agent.characterization import constraints_for
+    from sbq123.common.research_agent.measurement_images import particles
+
+    image = np.full((30, 30), 200, np.uint8)
+    image[10:20, 10:20] = 10
+    settings = dict(calibration=dict(nm_per_px=.1, uncertainty_nm_per_px=.003, reference="test scale"),
+                    fields=[dict(roi=[0,0,30,30], cutoff=nominal, polarity="dark")], min_area_px=3,
+                    threshold_delta=5)
+    report = particles(png(image), "instrument_data", settings)
+    assert report["threshold_sensitivity"]["status"] == ("unresolved" if nominal == 12 else "resolved")
+    assert bool(constraints_for("psd", "particle_size", report)) == (nominal == 60)
+
+
+@pytest.mark.parametrize("iou", [0., .2])
+def test_eds_interface_requires_projected_overlap_support(iou):
+    from ase import Atoms
+    from sbq123.common.research_agent.experimental_models import check_observation
+
+    constraint = dict(kind="element_distribution", value=["Ni","O"], uncertainty=dict(threshold_checks=[
+        dict(overlaps=[dict(elements=["Ni","O"], iou=iou)]),
+        dict(overlaps=[dict(elements=["Ni","O"], iou=iou / 2)]),
+    ]))
+    check = dict(constraint="eds/0", modeled_elements=["Ni","O"])
+    result = check_observation(constraint, Atoms("NiO"), None, dict(kind="interface"), check)
+    assert result["status"] == ("unresolved" if iou == 0 else "consistent")
+    assert "interface connectivity unresolved" in result["evidence_scope"]

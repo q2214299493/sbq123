@@ -1,6 +1,6 @@
 """Bind measured constraints to bounded Atomistic Strategy construction requests."""
 from io import StringIO
-from itertools import product
+from itertools import combinations, product
 
 import numpy as np
 
@@ -53,7 +53,11 @@ def facet_result(constraint, bulk, hkl, proposed, review):
     assert 0 <= observed <= 90
     edge = np.cross(zone @ bulk.cell, face @ bulk.cell.reciprocal())
     predicted = angle(edge, fringe @ bulk.cell.reciprocal())
-    return compare_numeric(observed, predicted, number(review["angle_sigma_deg"], 0, 90), 0)
+    edge_sigma = number(review["angle_sigma_deg"], 0, 90)
+    fft_sigma = number(constraint["uncertainty_normal_deg"], 0, 90)
+    combined = float(np.hypot(edge_sigma, fft_sigma))
+    return dict(compare_numeric(observed, predicted, combined, 0),
+                edge_uncertainty_deg=edge_sigma, fft_uncertainty_deg=fft_sigma, combined_uncertainty_deg=combined)
 
 
 def check_observation(constraint, atoms, bulk, recipe, check):
@@ -78,8 +82,10 @@ def check_observation(constraint, atoms, bulk, recipe, check):
         values = check["modeled_elements"]
         if (not isinstance(values, list) or not values or not set(values) <= set(constraint["value"])):
             raise ValueError("Declare modeled channels within the measured EDS channels")
-        return dict(status="consistent" if set(values) <= set(atoms.get_chemical_symbols()) else "inconsistent",
-                    evidence_scope="element compatibility in a projection; interface connectivity unresolved")
+        status = "consistent" if set(values) <= set(atoms.get_chemical_symbols()) else "inconsistent"
+        if status == "consistent" and recipe["kind"] == "interface":
+            return interface_projection(constraint, values)
+        return dict(status=status, evidence_scope="element compatibility in a projection; interface connectivity unresolved")
     fields(check, "constraint", "model_sigma")
     model_sigma = number(check["model_sigma"], -1e-30, 1000)
     if kind == "particle_diameter":
@@ -93,15 +99,34 @@ def check_observation(constraint, atoms, bulk, recipe, check):
         sides = (xy + radius).max(axis=0) - (xy - radius).min(axis=0)
         result = compare_numeric(constraint["value"], np.sqrt(np.prod(sides)) / 10, constraint["uncertainty"], model_sigma)
         return dict(result, model_geometry="projected equivalent diameter of ellipse spanning atomic radii")
-    if kind == "oxygen_vacancy_fraction" and recipe.get("oxygen_sites") is not None:
-        sites = recipe["oxygen_sites"]
-        actual = atoms.get_chemical_symbols().count("O")
-        if type(sites) is not int or not 1 <= sites <= 256 or actual > sites:
-            raise ValueError("Invalid reviewed oxygen-site denominator")
-        if recipe["kind"] == "slab" and sites != len(recipe["removals"]) + actual:
-            raise ValueError("Oxygen-site denominator differs from the stoichiometric slab and declared removals")
-        return compare_numeric(constraint["value"], (sites - actual) / sites, constraint["uncertainty"], model_sigma)
+    if kind == "oxygen_vacancy_fraction":
+        return check_oxygen_fraction(constraint, atoms, recipe, model_sigma)
     return dict(status="unresolved", reason="No matching validated forward observable for this candidate")
+
+
+def check_oxygen_fraction(constraint, atoms, recipe, model_sigma):
+    if recipe["kind"] != "slab":
+        return dict(status="inapplicable", reason="Oxygen vacancy fractions require a verified slab removal recipe")
+    sites = recipe.get("oxygen_sites")
+    if sites is None:
+        return dict(status="unresolved", reason="No matching validated forward observable for this candidate")
+    remaining = atoms.get_chemical_symbols().count("O")
+    removed = len(recipe["removals"])
+    if type(sites) is not int or not 1 <= sites <= 256 or sites != remaining + removed:
+        raise ValueError("Oxygen-site denominator differs from the stoichiometric slab and declared removals")
+    return compare_numeric(constraint["value"], removed / sites, constraint["uncertainty"], model_sigma)
+
+
+def interface_projection(constraint, elements):
+    requested = {frozenset(pair) for pair in combinations(set(elements), 2)}
+    thresholds = constraint.get("uncertainty", {}).get("threshold_checks", ())
+    projected = bool(requested and thresholds) and all(
+        requested <= {frozenset(pair["elements"]) for pair in threshold["overlaps"] if pair["iou"] > 0}
+        for threshold in thresholds
+    )
+    return dict(status="consistent" if projected else "unresolved",
+                projected_overlap="detected_at_tested_thresholds" if projected else "not_established",
+                evidence_scope="element compatibility in a projection; interface connectivity unresolved")
 
 
 def particle(bulk, recipe):
@@ -115,6 +140,8 @@ def particle(bulk, recipe):
     if np.prod(2 * bounds + 1) * len(bulk) > 1_000_000:
         raise Blocked("Particle enumeration exceeds the bounded construction domain")
     shifts = np.asarray(list(product(*(range(-n, n + 1) for n in bounds)))) @ bulk.cell
+    bulk = bulk.copy()
+    bulk.wrap()
     offsets = bulk.positions - center @ bulk.cell
     distances = np.linalg.norm(shifts[:, None] + offsets, axis=2)
     cell_ids, atom_ids = np.where(distances <= .5 * diameter)
@@ -142,6 +169,8 @@ def prepare(root, recipe, references):
     }
     if kind not in required:
         raise ValueError("Unknown bounded candidate geometry")
+    if "oxygen_sites" in recipe and kind != "slab":
+        raise Blocked("Oxygen-site counts require a verified slab removal recipe")
     fields(recipe, "kind", *required[kind], *(["oxygen_sites"] if "oxygen_sites" in recipe else []))
     keys = [recipe[k] for k in ("lower", "upper")] if kind == "interface" else [recipe["reference"]]
     refs = [references[identifier(key)] for key in keys]
@@ -177,10 +206,18 @@ def stack_interface(data, refs, recipe):
     from .configuration_geometry import structure
 
     a, b = [structure(raw, ref["format"], [True, True, False]) for raw, ref in zip(data, refs, strict=True)]
-    if any(not np.allclose(layer.cell[:2, 2], 0) for layer in (a, b)):
-        raise Blocked("Reviewed interface slabs must have an in-plane xy cell")
-    if (not np.allclose(a.cell[:2] @ a.cell[:2].T / np.outer(a.cell.lengths()[:2], a.cell.lengths()[:2]),
-                        b.cell[:2] @ b.cell[:2].T / np.outer(b.cell.lengths()[:2], b.cell.lengths()[:2]), atol=.01)
+    directions = []
+    for layer in (a, b):
+        cell = np.asarray(layer.cell)
+        if np.linalg.det(cell) <= 0 or cell[2, 2] <= 0:
+            raise Blocked("Interface cells must be right-handed with positive volume and upward c")
+        unit = cell / layer.cell.lengths()[:, None]
+        if not np.allclose(unit[:2, 2], 0) or not np.allclose(unit[2, :2], 0):
+            raise Blocked("Interface cells require an xy plane and an orthogonal c vector")
+        directions.append(unit[:2])
+    a_xy, b_xy = directions
+    # The ordered in-plane bases may differ by a proper rotation, but not by reflection or shear.
+    if (not np.allclose(a_xy @ a_xy.T, b_xy @ b_xy.T, atol=.01)
             or np.any(np.abs(a.cell.lengths()[:2] / b.cell.lengths()[:2] - 1)
                       > number(recipe["max_strain_fraction"], -1e-30, .08))):
         raise Blocked("Interface exceeds the reviewed in-plane cell mismatch limit")

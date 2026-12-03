@@ -1,10 +1,8 @@
 """Bounded numerical XRD analysis of instrument or digitized 2-theta profiles."""
-from io import StringIO
-
 import numpy as np
 
 from .contracts import Blocked, fields
-from .measurement_images import gray_image, crop, number
+from .measurement_images import crop, gray_image, measurement_csv, number
 
 
 def display_profile(raw, settings):
@@ -30,7 +28,7 @@ def display_profile(raw, settings):
     profile = np.array([len(mask) - np.flatnonzero(col).mean() if col.any() else np.nan for col in mask.T])
     pixels = np.arange(settings["roi"][0], settings["roi"][2])
     return (slope * pixels + offset, np.interp(pixels, pixels[present], profile[present]),
-            dict(max_tick_residual_deg=residual, sampling_half_width_deg=float(slope),
+            dict(max_tick_residual_deg=residual, sampling_half_width_deg=float(slope / 2),
                  digitization_coverage=float(present.mean())))
 
 
@@ -75,9 +73,7 @@ def xrd(raw, representation, p):
     if display:
         x, y, calibration = display_profile(raw, p["curve"])
     elif representation == "instrument_data" and p["curve"] is None:
-        raw_table = np.loadtxt(StringIO(raw.decode("utf-8-sig")), delimiter=",", skiprows=1, ndmin=2)
-        if raw.decode("utf-8-sig").splitlines()[0].strip() != "two_theta_deg,intensity":
-            raise ValueError("Expected two_theta_deg,intensity CSV header")
+        raw_table = measurement_csv(raw, "two_theta_deg,intensity")
         if raw_table.shape[1] != 2:
             raise ValueError("Expected two XRD columns")
         x, y = raw_table.T
