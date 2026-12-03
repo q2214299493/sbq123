@@ -67,7 +67,8 @@ def constraints_for(key, modality, result):
         return {f"{key}/{i}": dict(kind=kind, value=row["d_A"], uncertainty=row["uncertainty_d_A"], units="A",
                                    **(dict(normal_deg=row["projected_normal_deg"],
                                            uncertainty_normal_deg=row["uncertainty_projected_normal_deg"])
-                                      if kind == "fringe_spacing" else {}))
+                                      if kind == "fringe_spacing" else
+                                       {name: row[name] for name in ("reflection_family", "uncertainty_budget") if name in row}))
                 for i, row in enumerate(rows) if "d_A" in row}
     if modality == "stem_eds":
         rows = result["thresholds"]

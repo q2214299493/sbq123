@@ -12,8 +12,11 @@ from .measurement_images import number
 from .qualification import experimental_decision
 
 
-def integer_plane(value):
-    if (not isinstance(value, list) or len(value) != 3 or any(type(x) is not int or abs(x) > 12 for x in value)
+DIFFRACTION_INDEX_LIMIT = 16
+
+
+def integer_plane(value, *, limit=12):
+    if (not isinstance(value, list) or len(value) != 3 or any(type(x) is not int or abs(x) > limit for x in value)
             or not any(value)):
         raise ValueError("Expected an indexed nonzero three-vector")
     return np.asarray(value)
@@ -37,10 +40,11 @@ def reflection_allowed(bulk, planes):
 
 
 def check_spacing(constraint, bulk, check):
-    plane = integer_plane(check["hkl"]) @ bulk.cell.reciprocal()
-    if constraint["kind"] == "diffraction_spacing":
+    is_diffraction = constraint["kind"] == "diffraction_spacing"
+    hkl = integer_plane(check["hkl"], limit=DIFFRACTION_INDEX_LIMIT if is_diffraction else 12)
+    plane = hkl @ bulk.cell.reciprocal()
+    if is_diffraction:
         # Screen near-systematic absences of the ordered basis. Atomic numbers are weights, not a diffraction refinement.
-        hkl = integer_plane(check["hkl"])
         if not reflection_allowed(bulk, hkl):
             return dict(status="inconsistent", reason="indexed reflection cancels for the ordered reference basis")
     return compare_numeric(constraint["value"], 1 / np.linalg.norm(plane), constraint["uncertainty"],
@@ -301,7 +305,7 @@ def indexed_lattice(bulk, checks, constraints, assessed):
         key = check["constraint"]
         row = constraints[key]
         if row["kind"] == "diffraction_spacing" and assessed[key]["status"] == "consistent":
-            norm = np.linalg.norm(integer_plane(check["hkl"]))
+            norm = np.linalg.norm(integer_plane(check["hkl"], limit=DIFFRACTION_INDEX_LIMIT))
             hits.append(dict(constraint=key, a_A=float(row["value"]*norm), uncertainty_A=float(row["uncertainty"]*norm)))
     if len(hits) >= 2:
         result["cubic_a_A"] = float(np.median([row["a_A"] for row in hits]))

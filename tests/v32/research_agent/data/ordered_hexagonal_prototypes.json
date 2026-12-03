@@ -1,0 +1,74 @@
+{
+  "corundum": {
+    "role": "sample",
+    "source": {
+      "doi": "10.1107/S0108767389012596",
+      "locator": "Kirfel and Eichhorn, synthetic corundum; AMCSD 0009327 corrected tabulation. Conventional hexagonal axes, Al 12c, O 18e."
+    },
+    "formula": "Al2O3",
+    "space_group": 167,
+    "setting": 1,
+    "axis_convention": "hexagonal",
+    "cell_A": [
+      4.757,
+      4.757,
+      12.9877
+    ],
+    "sites": [
+      {
+        "element": "Al",
+        "fractional": [
+          0,
+          0,
+          0.35218
+        ]
+      },
+      {
+        "element": "O",
+        "fractional": [
+          0.30625,
+          0,
+          0.25
+        ]
+      }
+    ],
+    "relative_cell_bound": 0.01,
+    "surfaces": []
+  },
+  "zincite": {
+    "role": "sample",
+    "source": {
+      "doi": "10.1107/S0108270189004269",
+      "locator": "Kisi and Elcombe, experimental neutron powder at 295 K; conventional P63mc, Zn 2b at origin z=0 and O 2b at u=0.3817."
+    },
+    "formula": "ZnO",
+    "space_group": 186,
+    "setting": 1,
+    "axis_convention": "hexagonal",
+    "cell_A": [
+      3.2501,
+      3.2501,
+      5.2071
+    ],
+    "sites": [
+      {
+        "element": "Zn",
+        "fractional": [
+          0.3333333333333333,
+          0.6666666666666666,
+          0
+        ]
+      },
+      {
+        "element": "O",
+        "fractional": [
+          0.3333333333333333,
+          0.6666666666666666,
+          0.3817
+        ]
+      }
+    ],
+    "relative_cell_bound": 0.01,
+    "surfaces": []
+  }
+}
