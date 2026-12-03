@@ -294,7 +294,7 @@ def test_experiment_generates_initial_bulk_and_exploratory_slab_without_seed_fil
 
 def test_autonomous_alternatives_and_incompatible_prototype_are_preserved(tmp_path, monkeypatch):
     fcc = bulk("Ni", "fcc", a=3.52, cubic=True)
-    bcc = bulk("Ni", "bcc", a=3.10, cubic=True)
+    bcc = bulk("Cu", "bcc", a=3.10, cubic=True)
     fcc_scan, _ = profile(fcc.cell, [[1,1,1], [2,0,0], [2,2,0]])
     bcc_scan, _ = profile(bcc.cell, [[1,1,0], [2,0,0], [2,1,1]])
     x, y = np.loadtxt(BytesIO(fcc_scan[2]), delimiter=",", skiprows=1, unpack=True)
@@ -302,9 +302,9 @@ def test_autonomous_alternatives_and_incompatible_prototype_are_preserved(tmp_pa
     mixed = "two_theta_deg,intensity\n" + "\n".join(f"{pos},{value}" for pos, value in zip(x, y, strict=True))
     control = (*fcc_scan[:2], mixed.encode(), dict(fcc_scan[3], max_peaks=6))
     inputs, plan = make_case(tmp_path, monkeypatch, dict(xrd=control))
-    priors = dict(first=cubic_prior(), second=cubic_prior(a=3.09, group=229),
-                  wrong_lattice=cubic_prior(a=4.2, group=229), wrong_elements=cubic_prior("Cu"))
-    plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula="Ni", prototypes=priors)
+    priors = dict(first=cubic_prior(), second=cubic_prior("Cu", a=3.09, group=229),
+                  wrong_lattice=cubic_prior(a=4.2, group=229), wrong_elements=cubic_prior("Co"))
+    plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula=["Ni","Cu"], prototypes=priors)
     result = execute(tmp_path, inputs, plan)
     assert result["retained_alternatives"] == ["bulk_first", "bulk_second"]
     tested = result["initial_hypotheses"]["prototypes"]
@@ -312,6 +312,53 @@ def test_autonomous_alternatives_and_incompatible_prototype_are_preserved(tmp_pa
     assert tested["wrong_lattice"]["outcome"] == "rejected_in_scope"
     assert "Composition differs" in tested["wrong_elements"]["reason"]
     assert result["structure_identification"] == "unresolved"
+
+
+def test_registered_xrd_holdout_does_not_change_coordinates(tmp_path):
+    from sbq123.common.research_agent.initial_structure import generate
+
+    priors = dict(fcc=cubic_prior())
+    indices = (3, 4, 8, 11)
+    rows = {f"xrd/{i}": dict(kind="diffraction_spacing", value=3.52/np.sqrt(index), uncertainty=.002)
+            for i,index in enumerate(indices)}
+    a, b = tmp_path / "aligned", tmp_path / "contradicted"
+    a.mkdir()
+    b.mkdir()
+    matched, _, refs = generate(a, priors, rows, sample_formula="Ni", holdout=[3])
+    rows["xrd/3"]["value"] = 1.033
+    failed, _, other_refs = generate(b, priors, rows, sample_formula="Ni", holdout=[3])
+    assert refs["fcc"]["artifact"]["sha256"] == other_refs["fcc"]["artifact"]["sha256"]
+    assert "xrd/3" not in matched["prototypes"]["fcc"]["indexed"]
+    assert matched["prototypes"]["fcc"]["held_out_compatible"] == ["xrd/3"]
+    assert failed["prototypes"]["fcc"]["held_out_compatible"] == []
+    assert failed["peak_attribution"]["xrd/3"]["partition"] == "holdout"
+
+
+def test_crystal_and_substrate_share_possible_peaks_without_using_them_to_fit(tmp_path):
+    from sbq123.common.research_agent.initial_structure import generate
+
+    priors = dict(fcc=cubic_prior(), substrate=cubic_prior("Fe", a=2.874, group=229, role="substrate"))
+    rows = {f"xrd/{i}": dict(kind="diffraction_spacing", value=3.52/np.sqrt(index), uncertainty=.002)
+            for i,index in enumerate((3, 4, 8, 11))}
+    result, _, _ = generate(tmp_path, priors, rows, sample_formula="Ni")
+    assert "xrd/0" in result["possible_substrate_peaks"]
+    assert "fcc" in result["peak_attribution"]["xrd/0"]["compatible_candidates"]
+    assert "xrd/0" not in result["prototypes"]["fcc"]["indexed"]
+
+
+def test_uniform_eds_channels_are_not_interface_support():
+    from sbq123.common.research_agent.characterization import constraints_for, measures
+    from sbq123.common.research_agent.experimental_models import interface_projection
+
+    raw = BytesIO()
+    np.save(raw, np.full((2, 12, 12), 7, dtype=np.int16))
+    measurement = measures(dict(modality="stem_eds", representation="instrument_data"), raw.getvalue(),
+                           dict(elements=["Fe","O"], panels=None, thresholds_q95=[.4,.7],
+                                registration="synthetic spacing", registration_sigma_px=0))
+    c = constraints_for("eds", "stem_eds", measurement)["eds/0"]
+    assert c["unresolved_channels"] == ["Fe","O"]
+    assert c["uncertainty"]["threshold_checks"][0]["overlaps"][0]["iou"] == 1
+    assert interface_projection(c, ["Fe","O"])["status"] == "unresolved"
 
 
 @pytest.mark.parametrize("cause", ["too_few_peaks", "substrate_overlap", "target_prior"])

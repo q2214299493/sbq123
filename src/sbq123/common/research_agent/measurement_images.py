@@ -214,8 +214,10 @@ def elemental(raw, source, p):
                 overlap.append(dict(elements=[elements[j], elements[i]], **projected_iou(a, b, int(np.ceil(error)))))
         masks.append(dict(threshold_fraction_q95=t, masks=[dict(element=name, support_fraction=float(np.mean(x)))
                           for name, x in zip(elements, binary, strict=True)], overlaps=overlap))
+    uniform = [element for element, field in zip(elements, maps, strict=True) if np.ptp(field) == 0]
     return dict(method="registered_channel_relative_segmentation", shape_px=list(maps[0].shape),
                 thresholds=masks, registration=p["registration"], registration_sigma_px=error,
+                **({"unresolved_channels": uniform} if uniform else {}),
                 scope="projected display signal" if source == "published_figure" else "projected count-channel signals",
                 interface_status="unresolved_in_three_dimensions")
 

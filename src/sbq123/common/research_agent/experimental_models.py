@@ -123,6 +123,9 @@ def check_oxygen_fraction(constraint, atoms, recipe, model_sigma):
 
 
 def interface_projection(constraint, elements):
+    if set(elements) & set(constraint.get("unresolved_channels", [])):
+        return dict(status="unresolved", projected_overlap="unresolved_spatial_contrast",
+                    evidence_scope="At least one requested channel has no measured spatial contrast")
     requested = {frozenset(pair) for pair in combinations(set(elements), 2)}
     thresholds = constraint.get("uncertainty", {}).get("threshold_checks", ())
     projected = bool(requested and thresholds) and all(

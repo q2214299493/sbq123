@@ -73,7 +73,9 @@ def constraints_for(key, modality, result):
         rows = result["thresholds"]
         return {f"{key}/0": dict(kind="element_distribution", value=[m["element"] for m in rows[0]["masks"]],
                                  scope=result["scope"], uncertainty=dict(registration_sigma_px=result["registration_sigma_px"],
-                                                                         threshold_checks=rows))}
+                                                                         threshold_checks=rows),
+                                 **({"unresolved_channels": result["unresolved_channels"]}
+                                    if result.get("unresolved_channels") else {}))}
     if modality == "particle_size":
         sensitivity = 0
         if "fields" in result:
@@ -171,9 +173,10 @@ def read_plan(case_path, plan_path):
     if plan["schema"] != "sbq123-experimental-model-plan/1" or plan["case_sha256"] != case.digest:
         raise Blocked("Characterization plan is bound to another Research Case")
     if optional:
-        request = fields(plan["initial_hypotheses"], "measurement", "sample_formula", "prototypes")
+        request = plan["initial_hypotheses"]
+        optional_holdout = ["holdout_peaks"] if isinstance(request, dict) and "holdout_peaks" in request else []
+        fields(request, "measurement", "sample_formula", "prototypes", *optional_holdout)
         identifier(request["measurement"])
-        string(request["sample_formula"])
         if plan["references"] != {} or plan["candidates"] != []:
             raise ValueError("Initial hypotheses require an empty caller candidate and coordinate-reference catalog")
     return case, plan_path, raw, plan
@@ -207,7 +210,8 @@ def initial_candidates(out, request, specimen, recorded, constraints):
     dois = re.findall(r"https://doi\.org/(10\.\d{4,9}/\S+)", artifact["origin"], re.I)
     excluded_dois = {doi.lower() for doi in [*dois, publication.get("doi", "")]}
     initial, proposals, references = generate(
-        out, request["prototypes"], selected, sample_formula=request["sample_formula"], excluded_dois=excluded_dois)
+        out, request["prototypes"], selected, sample_formula=request["sample_formula"], excluded_dois=excluded_dois,
+        holdout=request.get("holdout_peaks", []))
     initial.update(measurement=key, measurement_sha256=record["sha256"], raw_source=artifact)
     return initial, candidate_models(out, out, proposals, references, constraints)
 

@@ -132,25 +132,66 @@ def index_prototype(rows, lengths, coefficients, planes, bound):
     return fit.x, indexed, None
 
 
-def generate(out, entries, constraints, *, sample_formula, excluded_dois=()):
+def peak_attribution(atoms, transform, diffraction, fit_cell):
+    """Compare peak centers at the frozen cell without re-indexing or fitting it."""
+    smallest = min(row["value"] - 2 * row["uncertainty"] for row in diffraction.values())
+    if smallest <= 0:
+        raise Blocked("Nonpositive lower diffraction-spacing bound")
+    coefficients, planes = reflection_lines(atoms, transform, smallest, 0)
+    expected = 1 / np.sqrt(coefficients @ (fit_cell**-2))
+    return {key: planes[np.abs(expected - row["value"]) <= 2 * row["uncertainty"]].tolist()
+            for key, row in diffraction.items()}
+
+
+def partition_peaks(constraints, holdout):
+    diffraction = {key: row for key, row in constraints.items() if row["kind"] == "diffraction_spacing"}
+    if (not isinstance(holdout, (tuple, list)) or any(type(i) is not int or not 0 <= i < len(diffraction) for i in holdout)
+            or len(set(holdout)) != len(holdout)):
+        raise ValueError("Holdout peaks must be distinct zero-based positions in the resolved XRD peak list")
+    held_keys = {key for i, key in enumerate(diffraction) if i in holdout}
+    training = {key: row for key, row in diffraction.items() if key not in held_keys}
+    attribution = {key: dict(partition="holdout" if key in held_keys else "training_pool",
+                             compatible_candidates={}) for key in diffraction}
+    if any(not np.isfinite([row["value"], row["uncertainty"]]).all() or row["uncertainty"] <= 0
+           for row in diffraction.values()):
+        raise ValueError("Expected finite XRD spacings and positive uncertainties")
+    return diffraction, training, attribution
+
+
+def assess_fitted_peaks(name, record, atoms, transform, diffraction, cell, attribution):
+    try:
+        predicted = peak_attribution(atoms, transform, diffraction, cell)
+    except Blocked as exc:
+        record["peak_attribution_unresolved"] = str(exc)
+        return
+    for key, compatible in predicted.items():
+        if compatible:
+            attribution[key]["compatible_candidates"][name] = compatible
+    record["held_out_compatible"] = [key for key, matches in predicted.items()
+                                     if matches and attribution[key]["partition"] == "holdout"]
+
+
+def generate(out, entries, constraints, *, sample_formula, excluded_dois=(), holdout=()):
     """Prepare provenance-bound construction proposals without reading any reference coordinates."""
     from ase.formula import Formula
     from ase.io import write
 
     if not isinstance(entries, dict) or not 1 <= len(entries) <= 5:
         raise ValueError("Supply 1–5 declared prototype priors")
+    formulas = sample_formula if isinstance(sample_formula, list) else [sample_formula]
+    if not 1 <= len(formulas) <= 5:
+        raise ValueError("Supply 1–5 declared sample formula priors")
+    formulas = [Formula(string(value)).reduce()[0].count() for value in formulas]
     prototypes, records, references, proposals, substrate = {}, {}, {}, [], {}
-    diffraction = {key: row for key, row in constraints.items() if row["kind"] == "diffraction_spacing"}
+    diffraction, training, attribution = partition_peaks(constraints, holdout)
     summary = dict(method=METHOD, prototypes=records, possible_substrate_peaks=substrate,
+                   peak_attribution=attribution, holdout_scope="same-scan peak split" if holdout else "none",
                    sample_formula_prior=sample_formula,
                    scope="ordered prototype indexing from peak centers; no phase fractions or texture fit")
-    if len(diffraction) < 3:
-        return dict(summary, outcome="abstained", reason="At least three resolved XRD lines are required"), proposals, references
-    if any(not np.isfinite([row["value"], row["uncertainty"]]).all() or row["uncertainty"] <= 0
-           for row in diffraction.values()):
-        raise ValueError("Expected finite XRD spacings and positive uncertainties")
+    if len(training) < 3:
+        return dict(summary, outcome="abstained", reason="At least three XRD training lines are required"), proposals, references
 
-    smallest = min(row["value"] - 2 * row["uncertainty"] for row in diffraction.values())
+    smallest = min(row["value"] - 2 * row["uncertainty"] for row in training.values())
     if smallest <= 0:
         return dict(summary, outcome="abstained", reason="Nonpositive lower diffraction-spacing bound"), proposals, references
     for name, entry in entries.items():
@@ -170,7 +211,7 @@ def generate(out, entries, constraints, *, sample_formula, excluded_dois=()):
                     substrate.setdefault(key, {})[name] = planes[matching].tolist()
             row.update(outcome="substrate_mask", reason="Potential overlap only; no exclusive attribution")
         else:
-            if Formula(entry["formula"]).reduce()[0].count() != Formula(sample_formula).reduce()[0].count():
+            if Formula(entry["formula"]).reduce()[0].count() not in formulas:
                 row.update(outcome="rejected_in_scope", reason="Composition differs from the declared sample formula prior")
                 continue
             prototypes[name] = atoms, lengths, transform, bound, coefficients, planes
@@ -178,7 +219,7 @@ def generate(out, entries, constraints, *, sample_formula, excluded_dois=()):
            for name, entry in entries.items() if entry.get("role") == "substrate"):
         return dict(summary, outcome="abstained", reason="A declared substrate contribution could not be screened"), proposals, references
 
-    usable = {key: row for key, row in diffraction.items() if key not in substrate}
+    usable = {key: row for key, row in training.items() if key not in substrate}
     for name, (atoms, lengths, transform, bound, coefficients, planes) in prototypes.items():
         cell, indexed, reason = index_prototype(usable, lengths, coefficients, planes, bound)
         row, entry = records[name], entries[name]
@@ -190,6 +231,7 @@ def generate(out, entries, constraints, *, sample_formula, excluded_dois=()):
                    unmatched=[key for key in diffraction if key not in indexed],
                    lattice_uncertainty="conditional indexing; angle and wavelength calibration may be shared")
         atoms.set_cell(np.diag(transform @ cell), scale_atoms=True)
+        assess_fitted_peaks(name, row, atoms, transform, diffraction, cell, attribution)
         stream = StringIO()
         write(stream, atoms, format="vasp", direct=True)
         raw = stream.getvalue().encode("utf-8")
