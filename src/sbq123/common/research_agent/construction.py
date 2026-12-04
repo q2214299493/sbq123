@@ -8,7 +8,8 @@ from importlib.resources import files
 from sbq123.common.artifacts.artifact_io import sha256_json
 from .atomistic import check_critique, parse_reply
 from .atomistic_contract import MODEL_FIELDS, source_bytes
-from .construction_geometry import activate_construction_runtime, construct, parameters, read_bulk, reviewed_adsorption
+from .construction_geometry import (activate_construction_runtime, construct, crystal_description,
+                                    parameters, read_bulk, reviewed_adsorption)
 from .contracts import Blocked, decode, fields, identifier, string, strings
 
 NAMES = (*MODEL_FIELDS, "local_coordination")
@@ -154,6 +155,15 @@ def build(msg, doc, seen, snapshot, out, candidates, cache):
     row.update(bulk=msg["bulk"], basis=basis, rationale=reason, scientific_support="hypothesis",
                parameter_source=dict(card=bulk["card"], structure_format=bulk["format"],
                                      locator=seen[bulk["card"]]["locator"], sha256=ref["sha256"]))
+    source = dict(row["parameter_source"], kind={"literature": "original_literature",
+                  "research_request": "user_provided", "observed": "assigned_structure_record"}[seen[bulk["card"]]["kind"]])
+    if bulk["format"] == "crystal_description":
+        row["parameter_provenance"] = {field: source for field in crystal_description(data)}
+    else:
+        row["parameter_provenance"] = {"parent_structure": source}
+    if not bulk_only:
+        row["parameter_provenance"]["slab_geometry"] = geometry_source or dict(
+            kind="algorithmic_inference", basis=basis, scope="exploratory selected cut")
     candidates[row["id"]] = row
     cache[signature] = row["id"]
     return {"constructed": row["id"]}
@@ -255,7 +265,7 @@ def read_card(key, doc, snapshot):
         record["structure"] = dict(formula=atoms.get_chemical_formula(), atoms=len(atoms), cell_A=atoms.cell.tolist())
         if bulk["format"] == "crystal_description":
             record["structure"]["coordinate_origin"] = "symmetry_expansion_of_declared_sites"
-            record["structure"]["declared_parameters"] = decode(raw)
+            record["structure"]["declared_parameters"] = crystal_description(raw)
     elif key in doc["recipe"].get("defects", {}).values():
         record["declared_defect"] = defect_description(raw)
     elif raw.lstrip().startswith(b"{"):

@@ -75,15 +75,24 @@ def calibration(settings, image):
     return settings
 
 
-def lattice(raw, p):
+def lattice(raw, p, *, pixel_only=False):
+    """Measure projected periods, retaining pixel units if no physical scale is available."""
+    image = gray_image(raw)
+    if pixel_only:
+        ny, nx = image.shape
+        width, height = min(nx, 512), min(ny, 512)
+        if min(width, height) < 16:
+            raise Blocked("Image is too small for a projected-period FFT")
+        x, y = (nx - width) // 2, (ny - height) // 2
+        p = dict(calibration=None, rois=[[x, y, x+width, y+height]], d_range_nm=[3, 80],
+                 minimum_peak_to_median=20, minimum_cycles=5, peaks_per_roi=2)
     fields(p, "calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles",
            *(["peaks_per_roi"] if "peaks_per_roi" in p else []))
     maximum = p.get("peaks_per_roi", 1)
     if type(maximum) is not int or not 1 <= maximum <= 4:
         raise ValueError("Specify 1–4 projected maxima per ROI")
-    image = gray_image(raw)
-    scale = calibration(p["calibration"], image)
-    factor = scale["nm_per_px"]
+    scale = None if pixel_only else calibration(p["calibration"], image)
+    factor = 1 if pixel_only else scale["nm_per_px"]
     ticks = p["d_range_nm"]
     if not isinstance(ticks, list) or len(ticks) != 2:
         raise ValueError("Declare the two d-spacing interval endpoints")
@@ -126,10 +135,13 @@ def lattice(raw, p):
                                                                   maximum, median*confidence)
         for peak in selected:
             spacing = factor / k[peak]
-            uncertainty = spacing * np.hypot(scale["uncertainty_nm_per_px"] / factor, .5 / (min(nx, ny) * k[peak]))
+            sigma_scale = 0 if pixel_only else scale["uncertainty_nm_per_px"] / factor
+            uncertainty = spacing * np.hypot(sigma_scale, .5 / (min(nx, ny) * k[peak]))
+            units = (dict(period_px=float(spacing), uncertainty_period_px=float(uncertainty)) if pixel_only else
+                     dict(d_A=float(10 * spacing), uncertainty_d_A=float(10 * uncertainty)))
             # Propagate native half-bin resolutions along both image axes.
             angular = np.rad2deg(np.hypot(fy[peak] * (.5 / nx), fx[peak] * (.5 / ny)) / k[peak]**2)
-            rows.append(dict(roi=box, status="measured", d_A=float(10 * spacing), uncertainty_d_A=float(10 * uncertainty),
+            rows.append(dict(roi=box, status="measured", **units,
                              projected_normal_deg=float(np.rad2deg(np.arctan2(fy[peak], fx[peak])) % 180),
                              uncertainty_projected_normal_deg=float(angular),
                              peak_to_median=float(power[peak] / median), frequency_cycles_per_px=float(k[peak])))
@@ -137,7 +149,9 @@ def lattice(raw, p):
             rows.append(dict(roi=box, status="unresolved", reason="No further independent FFT maxima above the resolution and power limits"))
     return dict(method="windowed_fft_isotropic_pixels", calibration=scale, fringes=rows,
                 exposed_facet_status="unresolved_without_indexing_zone_axis_and_surface_boundary",
-                scope="projected fringe spacings and directions")
+                scope="projected pixel periods and directions" if pixel_only else "projected fringe spacings and directions",
+                **({"preview_period_range_px": [low, high], "minimum_cycles": cycles,
+                    "minimum_peak_to_median": confidence} if pixel_only else {}))
 
 
 def independent_fft_maxima(power, band, fx, fy, strongest, nx, ny, maximum, noise_floor):

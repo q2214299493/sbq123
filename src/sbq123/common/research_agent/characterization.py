@@ -8,7 +8,9 @@ from shutil import rmtree
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json, write_json_exclusive
 from .contracts import Blocked, decode, fields, identifier, string
-from .experimental_evidence import admit, assess_relationship
+from sbq123.common.evidence.trust import approved
+from .experimental_evidence import (MAX_ARTIFACT_BYTES, MODALITIES, REPRESENTATIONS, admit, artifact_ref,
+                                    assess_relationship, checked_bytes, known)
 from .tools import Case, bounded_bytes
 
 
@@ -316,6 +318,9 @@ def run(case_path, plan_path, output, *, compare_with=None):
             dependencies=dependencies, measurements=recorded, unresolved_measurements=excluded,
             evidence_relationships=relationships, cross_case_relationships=cross_case,
             modeling_admission="conflicted_evidence" if conflicted else "admitted_evidence_scope",
+            evidence_scope=("reviewed_publication_specimen" if "publication_identity" in case.experiment["specimen"]
+                            else "reviewed_same_specimen_inventory"),
+            scientifically_qualified_for_dft=False,
             constraints=constraints, candidates=candidates, retained_alternatives=viable, rejected_alternatives=[
                 key for key, row in candidates.items() if row["qualification"]["outcome"] == "rejected"],
             structure_identification="unresolved", execution_authorization=[], production_status="AWAITING_APPROVAL",
@@ -330,16 +335,212 @@ def run(case_path, plan_path, output, *, compare_with=None):
     return body
 
 
+
+MEASUREMENT_INPUTS = {
+    "xrd": ("wavelength_A", "wavelength_sigma_A", "angle_sigma_deg", "min_prominence",
+            "separation_samples", "fit_half_window", "max_peaks", "curve", "radiation", "instrument"),
+    "hrtem": ("calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles"),
+    "stem": ("calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles"),
+    "stem_eds": ("elements", "panels", "thresholds_q95", "registration", "registration_sigma_px"),
+    "particle_size": ("calibration", "fields", "min_area_px", "threshold_delta"),
+}
+SPECIMEN_INPUTS = frozenset(("sample_id", "batch_id", "state", "formula", "publication_identity"))
+ANALYSIS_CONTROLS = frozenset(("min_prominence", "separation_samples", "fit_half_window", "max_peaks",
+                              "rois", "minimum_peak_to_median", "minimum_cycles", "peaks_per_roi"))
+SUPPLEMENT_TYPES = frozenset(("user_provided", "original_literature", "independent_database", "user_approved_assumption"))
+
+
+def intake_artifact(root, ref, limit=MAX_ARTIFACT_BYTES):
+    artifact_ref(ref)
+    path = (root / ref["file"]).resolve(strict=True)
+    if not path.is_relative_to(root) or not path.is_file():
+        raise Blocked("Intake artifact must be a file inside the manifest directory")
+    return checked_bytes(path, ref["sha256"], limit)
+
+
+def check_supplement(kind, ref, doc, artifact_sha):
+    if not isinstance(doc, dict):
+        raise ValueError("Expected an acquisition-bound supplement object")
+    sections = {"settings", "specimen", "prototypes"}
+    fields(doc, "artifact_sha256", *(doc.keys() & sections))
+    if doc["artifact_sha256"] != artifact_sha:
+        raise Blocked("Supplement is bound to another acquisition")
+    if any(not isinstance(doc[key], dict) for key in doc.keys() & sections):
+        raise ValueError("Expected a supplement parameter object")
+    if "prototypes" in doc and kind not in ("original_literature", "independent_database"):
+        raise Blocked("Prototype sites require a separately attributed literature or database source")
+    specimen = doc.get("specimen", {})
+    if specimen.keys() - SPECIMEN_INPUTS:
+        raise ValueError("Unknown specimen metadata field")
+    for key, value in specimen.items():
+        if key == "publication_identity":
+            fields(value, "doi", "sample_label")
+            if not re.fullmatch(r"10\.\d{4,9}/\S+", string(value["doi"])):
+                raise ValueError("Publication identity requires a bare DOI")
+            known(value["sample_label"], "publication sample label")
+        else:
+            known(value, key)
+    if kind != "user_approved_assumption":
+        return "declared_source"
+    if doc.keys() - {"artifact_sha256", "settings"} or doc.get("settings", {}).keys() - ANALYSIS_CONTROLS:
+        raise Blocked("Approved assumptions may select analysis controls only")
+    if not approved("modeling_assumptions", ref["sha256"]):
+        raise Blocked("Modeling assumptions require independent hash-bound approval")
+    return "operator_approved"
+
+
+def intake_supplements(root, supplements, artifact_sha):
+    if not isinstance(supplements, list) or len(supplements) > 12:
+        raise ValueError("Supply up to 12 acquisition-bound supplements")
+    data = dict(settings={}, specimen={}, prototypes={})
+    provenance = {}
+    for item in supplements:
+        fields(item, "kind", "artifact")
+        kind, ref = item["kind"], item["artifact"]
+        if kind not in SUPPLEMENT_TYPES:
+            raise ValueError("Unknown supplement source type")
+        doc = decode(intake_artifact(root, ref, 65536))
+        verification = check_supplement(kind, ref, doc, artifact_sha)
+        source = dict(kind=kind, source=ref, verification=verification)
+        for section in sorted(data.keys() & doc.keys()):
+            for key, parameter in doc[section].items():
+                if key in data[section] and sha256_json(data[section][key]) != sha256_json(parameter):
+                    raise Blocked("Conflicting supplements for " + section + "/" + key)
+                data[section][key] = parameter
+                provenance.setdefault(section + "/" + key, []).append(source)
+    return data, provenance
+
+
+def intake_measurement(acquisition, raw, settings):
+    from .diffraction import xrd
+    from .measurement_images import gray_image, lattice
+
+    modality, representation = (acquisition[name] for name in ("modality", "representation"))
+    required = set() if representation == "reviewed_measurement" else set(MEASUREMENT_INPUTS.get(modality, ()))
+    if modality == "xrd" and representation == "instrument_data":
+        settings = {"curve": None, **settings}
+    missing = sorted(required - settings.keys())
+    if modality in ("hrtem", "stem") and representation in ("instrument_data", "published_figure"):
+        from .measurement_images import number
+
+        scale = settings.get("calibration")
+        nominal = (isinstance(scale, dict) and "nm_per_px" in scale
+                   and scale.get("uncertainty_nm_per_px") is None)
+        if missing or nominal:
+            values = lattice(raw, None, pixel_only=True)
+            if nominal:
+                missing.append("calibration.uncertainty_nm_per_px")
+                factor = number(scale["nm_per_px"], 0, 1e9)
+                string(scale["reference"])
+                values["nominal_scale"] = scale
+                for fringe in values["fringes"]:
+                    if "period_px" in fringe:
+                        fringe["nominal_period_A"] = 10 * factor * fringe["period_px"]
+                values["nominal_scope"] = "Scale uncertainty unknown; no physical model constraint"
+            return values, missing, False
+    if modality == "xrd" and representation == "instrument_data" and missing:
+        return xrd(raw, representation, None, angular_only=True), missing, False
+    if missing and representation == "published_figure":
+        image = gray_image(raw, color=True)
+        return dict(method="raster_dimensions", shape_px=list(image.shape[:2])), missing, False
+    if missing and modality == "particle_size" and representation == "instrument_data":
+        image = gray_image(raw)
+        return dict(method="raster_dimensions", shape_px=list(image.shape)), missing, False
+    if missing and representation == "instrument_data":
+        return dict(method="acquisition_bytes_verified"), missing, False
+    return measures(acquisition, raw, settings), [], True
+
+
+def run_intake(path, output):
+    """Observe one acquisition and optionally build an exploratory XRD hypothesis."""
+    path = Path(path).resolve(strict=True)
+    manifest_raw = bounded_bytes(path)
+    doc = fields(decode(manifest_raw), "schema", "artifact", "modality", "representation", "supplements")
+    if doc["schema"] != "sbq123-characterization-intake/1":
+        raise ValueError("Expected an exploratory characterization intake")
+    if doc["modality"] not in MODALITIES or doc["representation"] not in REPRESENTATIONS:
+        raise ValueError("Unknown modality or representation")
+    out = Path(output).resolve()
+    if out.is_relative_to(path.parent):
+        raise ValueError("Choose a fresh output path outside the input directory")
+    artifact = doc["artifact"]
+    raw = intake_artifact(path.parent, artifact)
+    data, provenance = intake_supplements(path.parent, doc["supplements"], artifact["sha256"])
+    acquisition = {name: doc[name] for name in ("artifact", "modality", "representation")}
+    error = None
+    try:
+        values, missing, physical_units = intake_measurement(acquisition, raw, data["settings"])
+    except Blocked as exc:
+        values, missing, physical_units, error = {}, [], False, str(exc)
+    record = dict(acquisition=acquisition, settings=data["settings"], values=values, error=error,
+                  evidence_class="measurement" if physical_units else "preliminary_observation",
+                  specimen_identity="unverified")
+    record["sha256"] = sha256_json(record)
+    constraints = {}
+    if physical_units:
+        for key, row in constraints_for("observed", doc["modality"], values).items():
+            constraints[key] = dict(row, measurement="observed", measurement_sha256=record["sha256"],
+                                    raw_source=artifact, evidence_class="measured_constraint",
+                                    applicability="one acquisition; supplement metadata as declared")
+    absent = [name for name in ("sample_id", "state", "formula") if name not in data["specimen"]]
+    missing_model = [] if doc["modality"] != "xrd" else absent + (
+        [] if data["prototypes"] else ["independent_ordered_site_prior"])
+    out.mkdir()
+    published = False
+    try:
+        model = dict(outcome="abstained", reason="Available evidence does not support the current intake construction method")
+        candidates = {}
+        if doc["modality"] == "xrd" and constraints and not missing_model:
+            model, candidates = initial_candidates(
+                out, dict(measurement="observed", sample_formula=data["specimen"]["formula"], prototypes=data["prototypes"]),
+                data["specimen"], {"observed": record}, constraints)
+        for row in candidates.values():
+            row["qualification"].update(scientifically_qualified_for_dft=False, execution_authorization=[])
+            row["parameter_provenance"] = dict(
+                lattice=dict(kind="algorithmic_inference", measurement_sha256=record["sha256"],
+                             raw_sha256=artifact["sha256"], scope="ordered prototype fit conditional on indexing"),
+                phase_and_fractional_sites=[source for item in row.get("parents", ())
+                                            for source in provenance.get("prototypes/" + item["id"], ())])
+        body = dict(schema="sbq123-characterization-intake-result/1", intake_sha256=sha256_bytes(manifest_raw),
+                    scope="exploratory_public_data" if "publication_identity" in data["specimen"] else "user_supplied_exploration",
+                    identity_status="unverified", same_specimen="unknown", same_batch="unknown",
+                    supplied_specimen=data["specimen"], measurement=record, constraints=constraints,
+                    parameter_provenance=provenance, missing_for_measurement=missing, missing_for_model=missing_model,
+                    unresolved_structural_parameters=[
+                        "orientation_and_surface_termination", "particle_morphology", "interface_registration",
+                        "defect_location_and_concentration"],
+                    initial_hypotheses=model, candidates=candidates, scientifically_qualified_for_dft=False,
+                    execution_authorization=[], production_status="AWAITING_APPROVAL")
+        write_json_exclusive(out / "result.json", body)
+        published = True
+    finally:
+        if not published:
+            rmtree(out)
+    return body
+
+
 def arguments(commands):
     action = commands.add_parser("characterize", help="Measure admitted experiments and evaluate structural alternatives")
-    action.add_argument("--case", required=True, type=Path)
-    action.add_argument("--plan", required=True, type=Path)
+    mode = action.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--case", type=Path)
+    mode.add_argument("--intake", type=Path, help="One hash-bound acquisition for exploratory measurement and modeling")
+    action.add_argument("--plan", type=Path)
     action.add_argument("--out", required=True, type=Path)
     action.add_argument("--compare-case", type=Path, help="Compare a second reviewed case without pooling its evidence")
     action.add_argument("--compare-plan", type=Path, help="Hash-bound measurement plan for the comparison case")
 
 
 def cli(args):
+    if args.intake is not None:
+        if args.plan or args.compare_case or args.compare_plan:
+            raise ValueError("Exploratory intake cannot be combined with a reviewed case or comparison")
+        result = run_intake(args.intake, args.out)
+        print(json.dumps(dict(status="OBSERVED", result=str(args.out / "result.json"),
+                              missing=result["missing_for_measurement"] + result["missing_for_model"],
+                              production_status=result["production_status"])))
+        return 0
+    if args.plan is None:
+        raise ValueError("Reviewed case characterization requires --plan")
     if (args.compare_case is None) != (args.compare_plan is None):
         raise ValueError("Supply both --compare-case and --compare-plan")
     compare_with = (args.compare_case, args.compare_plan) if args.compare_case else None

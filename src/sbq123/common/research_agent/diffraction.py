@@ -251,16 +251,9 @@ def spacing_uncertainty(center, independent_sigma, wavelength, instrument):
                           shared_covariance=covariance.tolist())
 
 
-def xrd(raw, representation, p):
+def fitted_angle_profile(raw, representation, p, *, angular_only):
     from scipy.signal import find_peaks
 
-    optional = [key for key in ("radiation", "instrument") if isinstance(p, dict) and key in p]
-    fields(p, "wavelength_A", "wavelength_sigma_A", "angle_sigma_deg", "min_prominence",
-           "separation_samples", "fit_half_window", "max_peaks", "curve", *optional)
-    w = number(p["wavelength_A"], 0, 100)
-    w_sigma = number(p["wavelength_sigma_A"], -1e-30, w)
-    angle_sigma = number(p["angle_sigma_deg"], 0, 20)
-    radiation, instrument = radiation_contract(p, w, w_sigma)
     display = representation == "published_figure"
     if display:
         x, y, calibration = display_profile(raw, p["curve"])
@@ -275,12 +268,14 @@ def xrd(raw, representation, p):
     if (not 9 <= len(x) <= 250_000 or not np.isfinite(x).all() or not np.isfinite(y).all()
             or np.any(np.diff(x) <= 0) or x[0] <= 0 or x[-1] >= 180):
         raise ValueError("Expected ordered finite XRD samples strictly between 0 and 180 degrees")
+    if angular_only:
+        p["min_prominence"] = max(float(np.ptp(y)) * .02, np.finfo(float).tiny)
     window, separation, maximum = p["fit_half_window"], p["separation_samples"], p["max_peaks"]
     if (type(window) is not int or not 4 <= window <= 60 or type(separation) is not int or separation < 2 * window
             or type(maximum) is not int or not 1 <= maximum <= 40):
         raise ValueError("Choose bounded XRD fit, peak-count and nonoverlapping peak-search windows")
     detected, properties = find_peaks(y, distance=separation, prominence=number(p["min_prominence"], 0, 1e15))
-    peaks, resolved, unresolved = [], [], []
+    resolved, unresolved = [], []
     for idx in sorted(np.argsort(-properties["prominences"], kind="stable")[:maximum], key=lambda i: detected[i]):
         i = detected[idx]
         try:
@@ -289,6 +284,31 @@ def xrd(raw, representation, p):
             unresolved.append(dict(two_theta_deg=float(x[i]), reason=str(exc)))
             continue
         resolved.append(dict(index=i, center=center, sigma=fit_sigma, width=width))
+    return x, y, calibration, resolved, unresolved
+
+
+def xrd(raw, representation, p, *, angular_only=False):
+    if angular_only:
+        if representation != "instrument_data":
+            raise ValueError("Angular preview requires an explicit instrument angle axis")
+        p = dict(curve=None, fit_half_window=5, separation_samples=10, max_peaks=40)
+        radiation = instrument = None
+    else:
+        optional = [key for key in ("radiation", "instrument") if isinstance(p, dict) and key in p]
+        fields(p, "wavelength_A", "wavelength_sigma_A", "angle_sigma_deg", "min_prominence",
+               "separation_samples", "fit_half_window", "max_peaks", "curve", *optional)
+        w = number(p["wavelength_A"], 0, 100)
+        w_sigma = number(p["wavelength_sigma_A"], -1e-30, w)
+        angle_sigma = number(p["angle_sigma_deg"], 0, 20)
+        radiation, instrument = radiation_contract(p, w, w_sigma)
+    x, y, calibration, resolved, unresolved = fitted_angle_profile(raw, representation, p, angular_only=angular_only)
+    window = p["fit_half_window"]
+    peaks = []
+    if angular_only:
+        return dict(method="gaussian_linear_baseline_angular_preview",
+                    peaks=[dict(two_theta_deg=row["center"], fit_sigma_deg=row["sigma"]) for row in resolved],
+                    unfit_peaks=unresolved, settings=p,
+                    scope="angular centers only; radiation, calibration and reflection families unresolved")
     doublet = radiation is not None and radiation["mode"] == "cu_ka_doublet"
     if doublet:
         ratio = radiation["components"][1]["wavelength_A"]/w
@@ -323,4 +343,4 @@ def xrd(raw, representation, p):
                 unfit_peaks=unresolved, calibration=calibration,
                 uncertainty_model=("point scatter and a shared acquisition covariance; zero and height are residual axis errors"
                     if instrument is not None else "legacy per-peak marginal uncertainty; shared acquisition covariance unavailable"),
-                scope="display peak centers only" if display else "peak centers and d-spacings; phase fractions are unresolved")
+                scope="display peak centers only" if representation == "published_figure" else "peak centers and d-spacings; phase fractions are unresolved")

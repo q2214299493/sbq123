@@ -48,9 +48,41 @@ def expand_ordered_crystal(formula, group, setting, cellpar, sites):
     atoms = crystal(symbols, positions, spacegroup=space_group, cell=cell, onduplicates="error")
     if Formula(atoms.get_chemical_formula()).reduce()[0].count() != Formula(string(formula)).reduce()[0].count():
         raise Blocked("Expanded crystal disagrees with the declared composition")
-    if not 2 <= len(atoms) <= 128:
+    if not 2 <= len(atoms) <= MAX_STRUCTURE_ATOMS:
         raise Blocked("Expanded crystal outside the supported atom-count range")
     return atoms
+
+
+def crystal_description(raw):
+    """Read explicit, unit-labelled ordered sites from JSON or a short text excerpt."""
+    required = ("formula", "space_group", "setting", "cell_A_deg", "sites")
+    if raw.lstrip().startswith(b"{"):
+        return fields(decode(raw), *required)
+
+    from fractions import Fraction
+
+    def coordinates(text):
+        try:
+            return [float(Fraction(item)) for item in text.split()]
+        except (ValueError, ZeroDivisionError, OverflowError) as exc:
+            raise ValueError("Invalid explicit crystal coordinate or cell value") from exc
+
+    description = {}
+    for line in raw.decode("utf-8-sig").splitlines():
+        label, _, value = line.partition(":")
+        label, value = label.strip(), value.strip()
+        if label == "site":
+            element, xyz = value.split(maxsplit=1)
+            description.setdefault("sites", []).append(dict(element=element, fractional=coordinates(xyz)))
+        elif label in required[:-1]:
+            if label in description:
+                raise ValueError("Duplicate crystal description field: " + label)
+            description[label] = (coordinates(value) if label == "cell_A_deg"
+                                  else int(value) if label in ("space_group", "setting") else string(value))
+    missing = set(required) - description.keys()
+    if missing:
+        raise Blocked("Explicit crystal description is missing: " + ", ".join(sorted(missing)))
+    return description
 
 
 def read_bulk(data, fmt):
@@ -61,7 +93,7 @@ def read_bulk(data, fmt):
     if fmt == "optimade":
         entry = decode(data)["data"]
         a = entry["attributes"]
-        if a["dimension_types"] != [1, 1, 1] or a["structure_features"] or not 1 <= a["nsites"] <= 128:
+        if a["dimension_types"] != [1, 1, 1] or a["structure_features"] or not 1 <= a["nsites"] <= MAX_STRUCTURE_ATOMS:
             raise Blocked("Only ordered three-dimensional bulk records are supported")
         species = {}
         for row in a["species"]:
@@ -74,7 +106,7 @@ def read_bulk(data, fmt):
             raise ValueError("Bulk atom count differs from source")
     elif fmt == "crystal_description":
         from .experimental_models import validate_geometry
-        description = fields(decode(data), "formula", "space_group", "setting", "cell_A_deg", "sites")
+        description = crystal_description(data)
         atoms = expand_ordered_crystal(description["formula"], description["space_group"],
                                        description["setting"], description["cell_A_deg"], description["sites"])
         validate_geometry(atoms)
@@ -84,7 +116,7 @@ def read_bulk(data, fmt):
             raise Blocked("Partial CIF occupancy requires review")
     else:
         raise ValueError("Unknown bulk format")
-    if (not 1 <= len(atoms) <= 128 or not np.all(atoms.pbc) or atoms.cell.rank != 3 or atoms.constraints
+    if (not 1 <= len(atoms) <= MAX_STRUCTURE_ATOMS or not np.all(atoms.pbc) or atoms.cell.rank != 3 or atoms.constraints
             or not np.isfinite(atoms.positions).all() or not np.isfinite(atoms.cell).all()
             or np.linalg.det(atoms.cell) <= 0 or np.any(atoms.numbers == 0)):
         raise ValueError("Invalid bulk cell, atoms, coordinates or constraints")
