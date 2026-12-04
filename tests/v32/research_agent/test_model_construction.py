@@ -240,3 +240,60 @@ def test_extended_drive_uri_reopens_same_session(tmp_path):
     assert session_store.inspect(extended) == state
     session_store.update(extended, lambda s: s["observations"].append("checked"), expected=0)
     assert session_store.inspect(path)["observations"] == ["checked"]
+
+
+def described_catalog(tmp_path):
+    description = dict(formula="FeC", space_group=1, setting=1,
+                       cell_A_deg=[3.4,4.5,5.2,82,97,107],
+                       sites=[dict(element="Fe", fractional=[0,0,0]),
+                              dict(element="C", fractional=[.5,.5,.5])])
+    raw = json.dumps(description).encode()
+    doc = catalog(raw)
+    doc["recipe"]["bulks"]["source"].update(format="crystal_description",family=None)
+    doc["cards"]["bulk"]["kind"] = "literature"
+    doc["sources"]["record"]["path"] = "description.json"
+    (tmp_path / "description.json").write_bytes(raw)
+    return doc, raw
+
+
+def test_reviewed_description_builds_nonorthogonal_bulk_and_slab(tmp_path):
+    doc, raw = described_catalog(tmp_path)
+    c.validate_catalog(doc)
+    snapshot = tmp_path / "assignment.json"
+    seen = {"bulk": c.read_card("bulk", doc, snapshot)}
+    assert seen["bulk"]["structure"]["coordinate_origin"] == "symmetry_expansion_of_declared_sites"
+    bulk = dict(action="build-bulk", bulk="source", basis=["bulk"], reason="Construct the declared ordered cell")
+    slab = dict(bulk, action="build", miller=[0,0,1], cut=0)
+    candidates, cache = {}, {}
+    key = c.act(bulk,doc,seen,snapshot,tmp_path,candidates,cache)["constructed"]
+    row = candidates[key]
+    assert row["qualification"]["scientifically_qualified_for_dft"] is False
+    assert row["authorization"] == []
+    assert row["bulk_sha256"] == sha256_bytes(raw)
+    assert read(tmp_path / row["path"], format="vasp").cell.cellpar() == pytest.approx([3.4,4.5,5.2,82,97,107])
+    slab_id = c.act(slab,doc,seen,snapshot,tmp_path,candidates,cache)["constructed"]
+    assert candidates[slab_id]["parameters"]["miller"] == [0,0,1]
+    final = dict(action="propose", comparison={key:"bulk", slab_id:"slab"},
+                 hypotheses=["Ordered hypothesis"], questions=["Surface relaxation?"])
+    spec = c.proposal(final,seen,doc,candidates,dict(objective="Compare models"))
+    assert [g["id"] for g in spec["surface_hypotheses"]] == [slab_id]
+
+
+def test_description_missing_sites_inconsistent_metric_and_unread_evidence_are_rejected(tmp_path):
+    doc, raw = described_catalog(tmp_path)
+    bad = json.loads(raw)
+    bad["sites"].pop()
+    with pytest.raises(Blocked, match="composition"):
+        read_bulk(json.dumps(bad).encode(), "crystal_description")
+    bad = json.loads(raw)
+    bad["space_group"] = 221
+    with pytest.raises(Blocked, match="metric"):
+        read_bulk(json.dumps(bad).encode(), "crystal_description")
+    snapshot = tmp_path / "assignment.json"
+    msg = dict(action="build-bulk",bulk="source",basis=["bulk"],reason="Build the declared cell")
+    with pytest.raises(ValueError, match="inspected"):
+        c.act(msg,doc,{},snapshot,tmp_path,{}, {})
+    (tmp_path / "description.json").write_bytes(raw+b" ")
+    with pytest.raises(Blocked, match="changed"):
+        c.read_card("bulk",doc,snapshot)
+    assert not list(tmp_path.glob("*.vasp"))

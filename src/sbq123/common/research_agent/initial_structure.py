@@ -12,7 +12,7 @@ from .experimental_models import DIFFRACTION_INDEX_LIMIT, reflection_allowed, va
 from .measurement_images import number
 
 
-METHOD = "bounded_ordered_prototype_indexing/1"
+METHOD = "bounded_ordered_prototype_indexing/2"
 
 
 def prior_source(source, excluded_dois):
@@ -26,9 +26,7 @@ def prior_source(source, excluded_dois):
 
 
 def prototype(entry, excluded_dois):
-    from ase.data import atomic_numbers
-    from ase.formula import Formula
-    from ase.spacegroup import crystal
+    from .construction_geometry import expand_ordered_crystal
 
     optional_axes = ["axis_convention"] if isinstance(entry, dict) and "axis_convention" in entry else []
     fields(entry, "role", "source", "formula", "space_group", "setting", "cell_A", "sites",
@@ -54,24 +52,8 @@ def prototype(entry, excluded_dois):
     lengths = axes[np.unique(groups, return_index=True)[1]]
     if not np.allclose(transform @ lengths, axes, rtol=0, atol=1e-8):
         raise ValueError("Cell lengths disagree with the prototype symmetry")
-    sites = entry["sites"]
-    if not isinstance(sites, list) or not 1 <= len(sites) <= 8:
-        raise ValueError("Supply 1–8 ordered asymmetric-unit sites")
-    symbols, positions = [], []
-    for site in sites:
-        fields(site, "element", "fractional")
-        symbol, xyz = site["element"], site["fractional"]
-        if symbol not in atomic_numbers or symbol == "X":
-            raise ValueError("Prototype site requires a real element")
-        if not isinstance(xyz, list) or len(xyz) != 3:
-            raise ValueError("Expected a fractional site triple")
-        symbols.append(symbol)
-        positions.append([number(value, -1e-30, 1) for value in xyz])
-    atoms = crystal(symbols, positions, spacegroup=group, setting=setting,
-                    cellpar=[*axes, 90, 90, 120 if hex_axes else 90], onduplicates="error")
-    composition = Formula(atoms.get_chemical_formula()).reduce()[0].count()
-    if composition != Formula(string(entry["formula"])).reduce()[0].count() or not 2 <= len(atoms) <= 128:
-        raise Blocked("Expanded prototype fails its declared composition or atom-count domain")
+    atoms = expand_ordered_crystal(
+        entry["formula"], group, setting, [*axes.tolist(), 90, 90, 120 if hex_axes else 90], entry["sites"])
     validate_geometry(atoms)
     bound = number(entry["relative_cell_bound"], 0, .025)
     surfaces = entry["surfaces"]
@@ -223,16 +205,24 @@ def assess_fitted_peaks(name, record, atoms, transform, diffraction, cell, attri
     record["held_out_overlap_with_training"] = [key for key in held if key not in record["held_out_compatible"]]
 
 
-def annotate_phase_support(records, attribution):
+def annotate_phase_support(records, attribution, unscreened):
     for name,record in records.items():
         if record["outcome"] != "indexed_hypothesis":
             continue
         compatible = [key for key,row in attribution.items() if name in row["compatible_candidates"]]
+
+        def exclusive(key):
+            row = attribution[key]
+            return (not unscreened and not row["possible_substrates"]
+                    and set(row["possible_sample_candidates"]) == {name}
+                    and set(row["compatible_candidates"]) == {name})
+
         record["phase_support"] = dict(
-            unique_training=[key for key in record["indexed"] if len(attribution[key]["compatible_candidates"])==1],
-            unique_holdout=[key for key in record["held_out_compatible"] if len(attribution[key]["compatible_candidates"])==1],
-            overlapping=[key for key in compatible if len(attribution[key]["compatible_candidates"])>1],
-            evaluation="positional compatibility among indexed candidates; unresolved phases are not ruled out")
+            unique_training=[key for key in record["indexed"] if exclusive(key)],
+            unique_holdout=[key for key in record["held_out_compatible"] if exclusive(key)],
+            overlapping=[key for key in compatible if (len(attribution[key]["possible_sample_candidates"]) > 1
+                                                        or attribution[key]["possible_substrates"])],
+            evaluation="positional support within the declared prototype catalog; no phase fractions")
 
 
 def generate(out, entries, constraints, *, sample_formula, excluded_dois=(), holdout=()):
@@ -248,14 +238,17 @@ def generate(out, entries, constraints, *, sample_formula, excluded_dois=(), hol
     formulas = [Formula(string(value)).reduce()[0].count() for value in formulas]
     prototypes, records, references, proposals, substrate = {}, {}, {}, [], {}
     diffraction, training, attribution = partition_peaks(constraints, holdout)
-    summary = dict(method=METHOD, prototypes=records, possible_substrate_peaks=substrate,
+    for row in attribution.values():
+        row.update(possible_sample_candidates={}, possible_substrates={})
+    phase_overlap, unscreened = {}, []
+    summary = dict(method=METHOD, phase_overlap=phase_overlap, unscreened_candidates=unscreened, prototypes=records, possible_substrate_peaks=substrate,
                    peak_attribution=attribution, holdout_scope="same-scan peak split" if holdout else "none",
                    sample_formula_prior=sample_formula,
                    scope="ordered prototype indexing from peak centers; no phase fractions or texture fit")
     if len(training) < 3:
         return dict(summary, outcome="abstained", reason="At least three XRD training lines are required"), proposals, references
 
-    smallest = min(row["value"] - 2 * row["uncertainty"] for row in training.values())
+    smallest = min(row["value"] - 2 * row["uncertainty"] for row in diffraction.values())
     if smallest <= 0:
         return dict(summary, outcome="abstained", reason="Nonpositive lower diffraction-spacing bound"), proposals, references
     for name, entry in entries.items():
@@ -266,6 +259,7 @@ def generate(out, entries, constraints, *, sample_formula, excluded_dois=(), hol
             coefficients, planes = reflection_lines(atoms, transform, smallest, bound)
         except Blocked as exc:
             row.update(outcome="abstained", reason=str(exc))
+            unscreened.append(name)
             continue
         if entry["role"] == "substrate":
             expected = 1 / np.sqrt(coefficients @ (lengths**-2))
@@ -273,6 +267,7 @@ def generate(out, entries, constraints, *, sample_formula, excluded_dois=(), hol
                 matching = (np.abs(expected - measured["value"]) <= 2 * measured["uncertainty"] + bound * expected)
                 if np.any(matching):
                     substrate.setdefault(key, {})[name] = planes[matching].tolist()
+                    attribution[key]["possible_substrates"][name] = substrate[key][name]
             row.update(outcome="substrate_mask", reason="Potential overlap only; no exclusive attribution")
         else:
             if Formula(entry["formula"]).reduce()[0].count() not in formulas:
@@ -283,13 +278,28 @@ def generate(out, entries, constraints, *, sample_formula, excluded_dois=(), hol
            for name, entry in entries.items() if entry.get("role") == "substrate"):
         return dict(summary, outcome="abstained", reason="A declared substrate contribution could not be screened"), proposals, references
 
-    usable = {key: row for key, row in training.items() if key not in substrate}
-    for name, (atoms, lengths, transform, bound, coefficients, planes) in prototypes.items():
+    nominal_lines, compositions = {}, {}
+    for name, (_, lengths, _, bound, coefficients, planes) in prototypes.items():
         prior_d = 1 / np.sqrt(coefficients @ (lengths**-2))
-        held = {key:row for key,row in diffraction.items() if attribution[key]["partition"]=="holdout"}
-        held_lines = {int(matches[0]) for matches in possible_lines(held,prior_d,bound) if len(matches)==1}
-        masked = [key for key,matches in zip(usable,possible_lines(usable,prior_d,bound),strict=True)
-                  if len(matches)==1 and int(matches[0]) in held_lines]
+        matches = dict(zip(diffraction, possible_lines(diffraction, prior_d, bound), strict=True))
+        nominal_lines[name] = matches
+        compositions[name] = Formula(entries[name]["formula"]).reduce()[0].count()
+        for key, indices in matches.items():
+            if len(indices):
+                attribution[key]["possible_sample_candidates"][name] = planes[indices].tolist()
+    for key, observation in attribution.items():
+        names = list(observation["possible_sample_candidates"])
+        if names and any(compositions[name] != compositions[names[0]] for name in names[1:]):
+            phase_overlap[key] = names
+
+    usable = {key: row for key, row in training.items() if key not in substrate and key not in phase_overlap}
+    for name, (atoms, lengths, transform, bound, coefficients, planes) in prototypes.items():
+        # Keep same-composition alternatives as conditional hypotheses. An ambiguous
+        # held line masks every nominal family it could represent in the training fit.
+        matches = nominal_lines[name]
+        held_lines = {int(index) for key, row in attribution.items() if row["partition"] == "holdout"
+                      for index in matches[key]}
+        masked = [key for key in usable if held_lines.intersection(matches[key])]
         independent = {key:row for key,row in usable.items() if key not in masked}
         cell,indexed,reason,cell_covariance = index_prototype(independent,lengths,coefficients,planes,bound)
         row, entry = records[name], entries[name]
@@ -297,7 +307,10 @@ def generate(out, entries, constraints, *, sample_formula, excluded_dois=(), hol
             row.update(outcome="rejected_in_scope", reason=reason, measured_keys=list(independent),
                        holdout_family_exclusions=masked)
             continue
-        row.update(outcome="indexed_hypothesis", cell_A=(transform @ cell).tolist(),
+        reflections = {tuple(hkl): coeff for hkl, coeff in zip(planes, coefficients, strict=True)}
+        residuals = {key: float(diffraction[key]["value"] - 1 / np.sqrt(reflections[tuple(hkl)] @ (cell**-2)))
+                     for key, hkl in indexed.items()}
+        row.update(outcome="indexed_hypothesis", reflection_residual_d_A=residuals, cell_A=(transform @ cell).tolist(),
                    holdout_family_exclusions=masked,
                    cell_covariance_A2=None if cell_covariance is None else (transform@cell_covariance@transform.T).tolist(),
                    cell_covariance_scope="first-order conditional on indexing and acquisition budget",
@@ -333,5 +346,8 @@ def generate(out, entries, constraints, *, sample_formula, excluded_dois=(), hol
                                   assumptions=[*proposal["assumptions"],
                                                "Facet prior https://doi.org/" + surface["source"]["doi"] + " " + surface["source"]["locator"],
                                                "Bragg comparison concerns parent bulk; surface and termination remain unverified"]))
-    annotate_phase_support(records, attribution)
+    annotate_phase_support(records, attribution, unscreened)
+    summary["unexplained_peak_keys"] = [key for key, row in attribution.items()
+                                       if not (row["possible_sample_candidates"] or row["compatible_candidates"]
+                                               or row["possible_substrates"])]
     return dict(summary, outcome="proposals_generated" if proposals else "abstained"), proposals, references

@@ -3,7 +3,54 @@ from io import StringIO
 from shutil import rmtree
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json
-from .contracts import Blocked, decode, identifier
+from .contracts import Blocked, decode, fields, identifier, string
+
+
+def expand_ordered_crystal(formula, group, setting, cellpar, sites):
+    """Expand declared ordered sites in the specified crystallographic setting."""
+    import numpy as np
+    from ase.cell import Cell
+    from ase.data import atomic_numbers
+    from ase.formula import Formula
+    from ase.spacegroup import Spacegroup, crystal
+    from ase.spacegroup.spacegroup import SpacegroupNotFoundError
+    from .measurement_images import number
+
+    if type(group) is not int or not 1 <= group <= 230 or type(setting) is not int or setting not in (1, 2):
+        raise ValueError("Explicit space-group number and setting required")
+    if not isinstance(cellpar, list) or len(cellpar) != 6:
+        raise ValueError("Declare a, b, c, alpha, beta and gamma in angstroms and degrees")
+    cellpar = ([number(x, .99, 35) for x in cellpar[:3]] +
+               [number(x, 0, 179.999) for x in cellpar[3:]])
+    try:
+        space_group = Spacegroup(group, setting)
+        cell = Cell.fromcellpar(cellpar)
+    except (AssertionError, SpacegroupNotFoundError) as exc:
+        raise Blocked("Unsupported space-group setting or cell metric") from exc
+    if not np.isfinite(cell.array).all() or cell.volume < 1e-8:
+        raise Blocked("Invalid cell metric")
+    metric = cell.array @ cell.array.T
+    for rotation in space_group.get_rotations():
+        if not np.allclose(rotation.T @ metric @ rotation, metric, atol=1e-6, rtol=1e-8):
+            raise Blocked("Cell metric disagrees with the declared space-group setting")
+    if not isinstance(sites, list) or not 1 <= len(sites) <= 8:
+        raise ValueError("Supply 1–8 ordered asymmetric-unit sites")
+    symbols, positions = [], []
+    for site in sites:
+        fields(site, "element", "fractional")
+        symbol, xyz = site["element"], site["fractional"]
+        if not isinstance(symbol, str) or symbol not in atomic_numbers or symbol == "X":
+            raise ValueError("Crystal site requires a real element")
+        if not isinstance(xyz, list) or len(xyz) != 3:
+            raise ValueError("Expected a fractional site triple")
+        symbols.append(symbol)
+        positions.append([number(x, -1e-30, 1) for x in xyz])
+    atoms = crystal(symbols, positions, spacegroup=space_group, cell=cell, onduplicates="error")
+    if Formula(atoms.get_chemical_formula()).reduce()[0].count() != Formula(string(formula)).reduce()[0].count():
+        raise Blocked("Expanded crystal disagrees with the declared composition")
+    if not 2 <= len(atoms) <= 128:
+        raise Blocked("Expanded crystal outside the supported atom-count range")
+    return atoms
 
 
 def read_bulk(data, fmt):
@@ -25,6 +72,12 @@ def read_bulk(data, fmt):
                       cell=a["lattice_vectors"], pbc=True)
         if len(atoms) != a["nsites"]:
             raise ValueError("Bulk atom count differs from source")
+    elif fmt == "crystal_description":
+        from .experimental_models import validate_geometry
+        description = fields(decode(data), "formula", "space_group", "setting", "cell_A_deg", "sites")
+        atoms = expand_ordered_crystal(description["formula"], description["space_group"],
+                                       description["setting"], description["cell_A_deg"], description["sites"])
+        validate_geometry(atoms)
     elif fmt in ("vasp", "cif"):
         atoms = read(StringIO(data.decode("utf-8")), format=fmt, index=0)
         if any(len(v) != 1 or list(v.values()) != [1.] for v in atoms.info.get("occupancy", {}).values()):

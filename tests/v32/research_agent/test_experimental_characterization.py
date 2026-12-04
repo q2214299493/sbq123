@@ -718,3 +718,22 @@ def test_eds_interface_requires_projected_overlap_support(iou):
     result = check_observation(constraint, Atoms("NiO"), None, dict(kind="interface"), check)
     assert result["status"] == ("unresolved" if iou == 0 else "consistent")
     assert "interface connectivity unresolved" in result["evidence_scope"]
+
+
+def test_calibrated_stem_reports_projected_period_without_column_identity():
+    from sbq123.common.research_agent.characterization import constraints_for, measures
+    from sbq123.common.research_agent.experimental_evidence import MODALITIES
+
+    image = np.tile(125 + 70 * np.cos(2 * np.pi * np.arange(160) / 8), (100, 1)).astype(np.uint8)
+    acquisition = dict(modality="stem", representation="instrument_data")
+    assert "stem" in MODALITIES
+    result = measures(acquisition, png(image), FRINGE_SETTINGS)
+    row, = result["fringes"]
+    assert row["d_A"] == pytest.approx(2, abs=.02)
+    assert result["coordinate_reconstruction"] == "unresolved"
+    assert constraints_for("stem","stem",result)["stem/0"]["kind"] == "fringe_spacing"
+    with pytest.raises(ValueError, match="calibrated raster"):
+        measures(dict(acquisition, representation="reviewed_measurement"), png(image), FRINGE_SETTINGS)
+    flat = np.full((100, 160), 125, dtype=np.uint8)
+    unresolved = measures(acquisition, png(flat), FRINGE_SETTINGS)
+    assert constraints_for("stem","stem",unresolved) == {}

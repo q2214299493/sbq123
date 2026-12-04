@@ -19,7 +19,9 @@ Use the researcher's objective to select evidence and compare alternatives. Read
 {"action":"read","ids":["ID",...]}. Then you can build 1-4 exploratory surface models, individually, using
 {"action":"build","bulk":"bulk catalog ID","miller":[h,k,l],"cut":0,"basis":["read card IDs"],"reason":"why"}.
 Signed Miller components are -1,0,1, not all zero. Cut 0 or 1 selects a distinct interlayer gap in the source cell.
-Cite the bulk card and available relevant literature. Inspect each returned observation before choosing the next.
+Cite the bulk card and available relevant literature. A registered ordered crystal description may supply the bulk.
+Use {"action":"build-bulk","bulk":"bulk catalog ID","basis":["read card IDs"],"reason":"why"}
+to reconstruct an assigned crystal description. Request missing sites or cell parameters in your open questions. Inspect each returned observation before choosing the next.
 Compare at least two plausible surfaces or terminations if supported. Keep indexing convention uncertainty explicit.
 An optional adsorb action takes only candidate ID and needs an assigned exact placement recipe.
 Conclude {"action":"propose","comparison":{"exact generated candidate ID":"trade-off",...},
@@ -58,10 +60,16 @@ def validate_catalog(doc):
     for key, entry in bulks.items():
         identifier(key)
         fields(entry, "card", "format", "family", "pair")
-        if (entry["card"] not in doc["cards"] or doc["cards"][entry["card"]]["kind"] != "observed"
-                or entry["format"] not in ("optimade", "vasp", "cif") or len(strings(entry["pair"])) != 2):
-            raise ValueError("Invalid bulk identity, format or coordination assignment")
-        identifier(entry["family"])
+        if entry["card"] not in doc["cards"] or len(strings(entry["pair"])) != 2:
+            raise ValueError("Invalid bulk identity or coordination assignment")
+        card = doc["cards"][entry["card"]]
+        if entry["format"] == "crystal_description":
+            if card["kind"] not in ("literature", "research_request") or card["polarity"] != "support":
+                raise ValueError("Crystal description requires a supporting literature or research-request card")
+        elif entry["format"] not in ("optimade", "vasp", "cif") or card["kind"] != "observed":
+            raise ValueError("Invalid bulk source or format")
+        if entry["family"] is not None:
+            identifier(entry["family"])
     if recipe["placement"] is not None:
         r = recipe["placement"]
         refs = ("slab", "plan", "sites") if isinstance(r, dict) and "sites" in r else ("slab", "plan")
@@ -88,23 +96,42 @@ def assessment(cards):
 
 
 def build(msg, doc, seen, snapshot, out, candidates, cache):
-    fields(msg, "action", "bulk", "miller", "cut", "basis", "reason")
+    bulk_only = msg["action"] == "build-bulk"
+    surface_fields = () if bulk_only else ("miller", "cut")
+    fields(msg, "action", "bulk", "basis", "reason", *surface_fields)
     bulk = doc["recipe"]["bulks"][identifier(msg["bulk"])]
     basis = strings(msg["basis"])
     if not set(basis) <= seen.keys() or bulk["card"] not in basis:
         raise ValueError("Construction requires inspected evidence including the bulk source")
-    parameters(msg["miller"], msg["cut"])
+    if bulk_only:
+        if bulk["format"] != "crystal_description":
+            raise Blocked("Bulk reconstruction requires an assigned crystal description")
+    else:
+        parameters(msg["miller"], msg["cut"])
     reason = string(msg["reason"])
     ref = doc["sources"][seen[bulk["card"]]["source"]]
     data = source_bytes(snapshot.parent, ref)
-    signature = sha256_json([ref["sha256"], bulk["format"], bulk["pair"], bulk["family"], msg["miller"], msg["cut"]])
+    signature = sha256_json([ref["sha256"], bulk["format"], bulk["pair"], bulk["family"],
+                             [msg[name] for name in surface_fields]])
     if signature in cache:
         return {"reused": cache[signature]}
     if len(candidates) >= 4:
         raise ValueError("Candidate budget exhausted")
-    row = construct(data, bulk["format"], bulk["family"], bulk["pair"], msg["miller"], msg["cut"], out)
+    if bulk_only:
+        from .experimental_models import export
+        atoms = read_bulk(data, bulk["format"])
+        recipe = dict(kind="reference")
+        row = export(out, "bulk_" + signature[:20], atoms, data, [], recipe)
+        row.update(bulk_sha256=ref["sha256"], structure_type="bulk", authorization=[],
+                   qualification=dict(outcome="unresolved", geometry_validated=True,
+                                      scientifically_qualified_for_dft=False),
+                   limitations=["Ordered reconstruction from assigned sites; applicability is unresolved"])
+    else:
+        row = construct(data, bulk["format"], bulk["family"], bulk["pair"], msg["miller"], msg["cut"], out)
+        row["limitations"] = ["Unrelaxed bulk cut; termination stability and operando activity unresolved"]
     row.update(bulk=msg["bulk"], basis=basis, rationale=reason, scientific_support="hypothesis",
-               limitations=["Unrelaxed bulk cut; termination stability and operando activity unresolved"])
+               parameter_source=dict(card=bulk["card"], structure_format=bulk["format"],
+                                     locator=seen[bulk["card"]]["locator"], sha256=ref["sha256"]))
     candidates[row["id"]] = row
     cache[signature] = row["id"]
     return {"constructed": row["id"]}
@@ -130,6 +157,9 @@ def read_card(key, doc, snapshot):
     if bulk:
         atoms = read_bulk(raw, bulk["format"])
         record["structure"] = dict(formula=atoms.get_chemical_formula(), atoms=len(atoms), cell_A=atoms.cell.tolist())
+        if bulk["format"] == "crystal_description":
+            record["structure"]["coordinate_origin"] = "symmetry_expansion_of_declared_sites"
+            record["structure"]["declared_parameters"] = decode(raw)
     elif raw.lstrip().startswith(b"{"):
         data = decode(raw)
         if data.get("status_scope") == "retrieval_ranking_only":
@@ -170,12 +200,14 @@ def act(msg, doc, seen, snapshot, out, candidates, cache):
             review[group] = export(raw, doc["sources"], snapshot.parent, folder)
         verify(folder, review[group])
         return review[group]
-    if msg["action"] == "build":
+    if msg["action"] in ("build", "build-bulk"):
         return build(msg, doc, seen, snapshot, out, candidates, cache)
     fields(msg, "action", "candidate")
     if msg["action"] != "adsorb" or not doc["recipe"]["placement"]:
         raise ValueError("Missing exact reviewed AdsMind placement assignment")
     row = candidates[identifier(msg["candidate"])]
+    if row.get("structure_type") == "bulk":
+        raise Blocked("AdsMind placement requires a reviewed slab")
     row["adsorbates"] = reviewed_adsorption(doc["recipe"]["placement"], snapshot, out, row)
     return {"adsorbates": row["adsorbates"]}
 
@@ -196,7 +228,7 @@ def proposal(msg, seen, doc, candidates, task):
     spec["surface_hypotheses"] = [dict(id=k, bulk=r["bulk"], miller=r["parameters"]["miller"],
                                        termination=r["termination"], cut=r["parameters"]["cut"], basis=r["basis"],
                                        contradicting_evidence=spec["contradicting_evidence"], status="hypothesis")
-                                  for k, r in candidates.items()]
+                                  for k, r in candidates.items() if "termination" in r]
     VALIDATOR.validate(spec)
     return spec
 

@@ -195,3 +195,32 @@ _atom_site_fract_z
     path.write_bytes(path.read_bytes()+b"\n# replaced\n")
     with pytest.raises(ValueError,match="Registered reference replaced"):
         seal["verify"](tmp_path)
+
+
+def test_mixed_phases_cannot_train_on_indistinguishable_peak_positions(tmp_path):
+    a = dict(fcc(), formula="Si")
+    b = dict(a, formula="Ge", sites=[dict(element="Ge", fractional=[0,0,0])])
+    atoms, *_ = prototype(a, ())
+    rows = spacing_rows(atoms, [(1,1,1),(2,2,0),(3,1,1),(4,0,0)])
+    mixed, proposals, _ = generate(tmp_path, {"silicon": a, "germanium": b}, rows,
+                                   sample_formula=["Si", "Ge"], holdout=[3])
+    assert proposals == []
+    assert mixed["outcome"] == "abstained"
+    assert set(mixed["phase_overlap"]) == set(rows)
+
+
+def test_mixed_phases_fit_disjoint_training_and_verify_disjoint_holdout(tmp_path):
+    a = dict(fcc(), cell_A=[5.43]*3)
+    b = dict(a, formula="Ge", cell_A=[5.66]*3, sites=[dict(element="Ge", fractional=[0,0,0])])
+    pa, *_ = prototype(a, ())
+    pb, *_ = prototype(b, ())
+    planes = [(1,1,1),(2,2,0),(3,1,1),(4,0,0)]
+    da = spacing_rows(pa, planes)
+    db = spacing_rows(pb, planes)
+    rows = da | {f"xrd/{i+len(da)}": row for i,row in enumerate(db.values())}
+    result, proposals, _ = generate(tmp_path, {"si":a,"ge":b}, rows, sample_formula=["Si","Ge"], holdout=[3,7])
+    assert len(proposals) == 2
+    assert result["prototypes"]["si"]["phase_support"]["unique_holdout"] == ["xrd/3"]
+    assert result["prototypes"]["ge"]["phase_support"]["unique_holdout"] == ["xrd/7"]
+    assert not result["phase_overlap"]
+    assert len(result["prototypes"]["si"]["reflection_residual_d_A"]) == 3

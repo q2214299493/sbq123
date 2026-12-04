@@ -7,7 +7,7 @@ from sbq123.common.evidence.trust import approved
 from .contracts import Blocked, decode, fields, identifier, string
 
 EXPERIMENTAL = "experimental_characterization"
-MODALITIES = frozenset(("xrd", "hrtem", "stem_eds", "particle_size", "xps", "xafs", "raman", "ftir", "saed", "bet", "composition"))
+MODALITIES = frozenset(("xrd", "hrtem", "stem", "stem_eds", "particle_size", "xps", "xafs", "raman", "ftir", "saed", "bet", "composition"))
 REPRESENTATIONS = frozenset(("instrument_data", "published_figure", "reviewed_measurement"))
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
 PLACEHOLDERS = frozenset(('unknown', 'unavailable', 'n/a', 'none', 'tbd'))

@@ -45,10 +45,15 @@ def measures(acquisition, raw, settings):
 
     method = acquisition["modality"]
     representation = acquisition["representation"]
-    if method == "hrtem":
+    if method in ("hrtem", "stem"):
         if representation not in ("published_figure", "instrument_data"):
-            raise ValueError("HRTEM FFT requires a calibrated raster")
-        return lattice(raw, settings)
+            raise ValueError("Projected-period FFT requires a calibrated raster")
+        result = lattice(raw, settings)
+        if method == "stem":
+            result.update(scope="projected STEM image periods and directions",
+                          coordinate_reconstruction="unresolved",
+                          interpretation_limit="Image contrast does not assign elements or recover atomic columns in depth")
+        return result
     if method == "xrd":
         return xrd(raw, representation, settings)
     if method == "stem_eds":
@@ -61,7 +66,7 @@ def measures(acquisition, raw, settings):
 
 
 def constraints_for(key, modality, result):
-    if modality in ("xrd", "hrtem"):
+    if modality in ("xrd", "hrtem", "stem"):
         rows = result["peaks"] if modality == "xrd" else result["fringes"]
         kind = "diffraction_spacing" if modality == "xrd" else "fringe_spacing"
         return {f"{key}/{i}": dict(kind=kind, value=row["d_A"], uncertainty=row["uncertainty_d_A"], units="A",
