@@ -93,35 +93,45 @@ def read_bulk(data, fmt):
     return atoms
 
 
-def parameters(miller, cut):
+def parameters(miller, cut, *, layers=None):
+    from math import gcd
+
+    limit = 1 if layers is None else 5
     if (not isinstance(miller, list) or len(miller) != 3
-            or any(type(i) is not int or abs(i) > 1 for i in miller) or not any(miller)):
-        raise ValueError("Expected a nonzero signed low-index Miller triple")
-    if type(cut) is not int or cut not in (0, 1):
-        raise ValueError("Choose the first or second distinct interlayer gap")
+            or any(type(i) is not int or abs(i) > limit for i in miller) or gcd(*miller) != 1):
+        raise ValueError("Expected a primitive signed Miller triple within the declared construction domain")
+    if layers is not None and (type(layers) is not int or not 2 <= layers <= 12):
+        raise ValueError("Declare 2–12 bulk repeats normal to the cut")
+    if type(cut) is not int or not 0 <= cut < (2 if layers is None else 8):
+        raise ValueError("Cut index outside the declared interlayer gap domain")
 
 
-def slab_from_bulk(bulk, miller, cut):
+def slab_from_bulk(bulk, miller, cut, *, layers=None):
     import numpy as np
     from ase.build import surface
-    parameters(miller, cut)
+    parameters(miller, cut, layers=layers)
+    repeats = 3 if layers is None else layers
+    if len(bulk) * repeats > 384:
+        raise Blocked("Slab exceeds the bounded 384 atom construction budget")
     normal = np.array(miller) @ bulk.cell.reciprocal()
     d = 1 / np.linalg.norm(normal)
     normal = normal * d
     levels = np.unique(np.round((bulk.get_scaled_positions() @ miller) % 1, 6) % 1)
     if cut >= len(levels):
-        raise ValueError("No second distinct interlayer gap")
+        raise ValueError("No second or requested distinct interlayer gap")
     before = levels[cut-1] - (1 if cut == 0 else 0)
     offset = float((levels[cut] + before)/2)
     shifted = bulk.copy()
+    shifted.set_array("parent_index", np.arange(len(bulk)))
     shifted.translate(-offset * d * normal)
     shifted.wrap()
-    slab = surface(shifted, tuple(miller), layers=3, vacuum=8.0, periodic=False)
+    slab = surface(shifted, tuple(miller), layers=repeats, vacuum=8.0, periodic=False)
     area = np.linalg.norm(np.cross(*slab.cell[:2]))
     if (not np.isclose(area, bulk.get_volume()/d) or list(slab.pbc) != [True, True, False]
-            or not np.allclose(slab.cell[:2, 2], 0) or slab.get_chemical_symbols() != bulk.get_chemical_symbols()*3):
+            or not np.allclose(slab.cell[:2, 2], 0) or slab.get_chemical_symbols() != bulk.get_chemical_symbols()*repeats
+            or not np.array_equal(slab.arrays["parent_index"], np.tile(np.arange(len(bulk)), repeats))):
         raise Blocked("Slab plane, boundary conditions or ordered composition failed readback")
-    return slab, dict(miller=miller, cut=cut, fractional_cut=offset, layers=3, vacuum_each_side_A=8.,
+    return slab, dict(miller=miller, cut=cut, fractional_cut=offset, layers=repeats, vacuum_each_side_A=8.,
                       input_normal=normal.tolist(), plane_spacing_A=float(d), in_plane_area_A2=float(area))
 
 
@@ -165,7 +175,7 @@ def group_species(slab):
     return slab[order], order
 
 
-def construct(data, fmt, family, pair, miller, cut, root):
+def construct(data, fmt, family, pair, miller, cut, root, *, layers=None):
     import numpy as np
     from ase.io import read, write
 
@@ -174,10 +184,13 @@ def construct(data, fmt, family, pair, miller, cut, root):
     bulk = read_bulk(data, fmt)
     if not set(pair) <= set(bulk.get_chemical_symbols()):
         raise Blocked("Assigned elements absent from bulk source")
-    slab, params = slab_from_bulk(bulk, miller, cut)
+    slab, params = slab_from_bulk(bulk, miller, cut, layers=layers)
+    if layers is not None:
+        params["repeat_scope"] = "explicit assignment"
     slab, poscar_to_slab = group_species(slab)
     validation = inspect_geometry(slab, pair)
     validation["poscar_to_slab_index_0based"] = poscar_to_slab
+    validation["poscar_to_bulk_index_0based"] = slab.arrays["parent_index"].tolist()
     identity = sha256_json(dict(source=sha256_bytes(data), format=fmt, parameters=params))
     key = "slab_" + identity[:20]
     path = root / (key + ".vasp")

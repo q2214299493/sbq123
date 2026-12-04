@@ -20,6 +20,8 @@ Use the researcher's objective to select evidence and compare alternatives. Read
 {"action":"read","ids":["ID",...]}. Then you can build 1-4 exploratory surface models, individually, using
 {"action":"build","bulk":"bulk catalog ID","miller":[h,k,l],"cut":0,"basis":["read card IDs"],"reason":"why"}.
 Signed Miller components are -1,0,1, not all zero. Cut 0 or 1 selects a distinct interlayer gap in the source cell.
+For an explicitly assigned slab, add "layers" and "geometry_card". The inspected orientation card must declare the
+exact parent hash, plane, cut and 2–12 repeats. Primitive signed Miller components can then reach magnitude 5.
 Cite the bulk card and available relevant literature. A registered ordered crystal description may supply the bulk.
 Use {"action":"build-bulk","bulk":"bulk catalog ID","basis":["read card IDs"],"reason":"why"}
 to reconstruct an assigned crystal description. Request missing sites or cell parameters in your open questions. Inspect each returned observation before choosing the next.
@@ -111,7 +113,10 @@ def assessment(cards):
 def build(msg, doc, seen, snapshot, out, candidates, cache):
     bulk_only = msg["action"] == "build-bulk"
     surface_fields = () if bulk_only else ("miller", "cut")
-    fields(msg, "action", "bulk", "basis", "reason", *surface_fields)
+    assigned_geometry = not bulk_only and "layers" in msg
+    if assigned_geometry:
+        surface_fields += ("layers",)
+    fields(msg, "action", "bulk", "basis", "reason", *surface_fields, *(["geometry_card"] if assigned_geometry else []))
     bulk = doc["recipe"]["bulks"][identifier(msg["bulk"])]
     basis = strings(msg["basis"])
     if not set(basis) <= seen.keys() or bulk["card"] not in basis:
@@ -120,10 +125,11 @@ def build(msg, doc, seen, snapshot, out, candidates, cache):
         if bulk["format"] != "crystal_description":
             raise Blocked("Bulk reconstruction requires an assigned crystal description")
     else:
-        parameters(msg["miller"], msg["cut"])
+        parameters(msg["miller"], msg["cut"], layers=msg.get("layers"))
     reason = string(msg["reason"])
     ref = doc["sources"][seen[bulk["card"]]["source"]]
     data = source_bytes(snapshot.parent, ref)
+    geometry_source = surface_evidence(msg, doc, seen, snapshot, bulk, ref, basis) if assigned_geometry else None
     signature = sha256_json([ref["sha256"], bulk["format"], bulk["pair"], bulk["family"],
                              [msg[name] for name in surface_fields]])
     if signature in cache:
@@ -140,14 +146,33 @@ def build(msg, doc, seen, snapshot, out, candidates, cache):
                                       scientifically_qualified_for_dft=False),
                    limitations=["Ordered reconstruction from assigned sites; applicability is unresolved"])
     else:
-        row = construct(data, bulk["format"], bulk["family"], bulk["pair"], msg["miller"], msg["cut"], out)
+        row = construct(data, bulk["format"], bulk["family"], bulk["pair"], msg["miller"], msg["cut"], out,
+                        layers=msg.get("layers"))
         row["limitations"] = ["Unrelaxed bulk cut; termination stability and operando activity unresolved"]
+        if geometry_source:
+            row["surface_parameter_source"] = geometry_source
     row.update(bulk=msg["bulk"], basis=basis, rationale=reason, scientific_support="hypothesis",
                parameter_source=dict(card=bulk["card"], structure_format=bulk["format"],
                                      locator=seen[bulk["card"]]["locator"], sha256=ref["sha256"]))
     candidates[row["id"]] = row
     cache[signature] = row["id"]
     return {"constructed": row["id"]}
+
+
+def surface_evidence(msg, doc, seen, snapshot, bulk, ref, basis):
+    key = identifier(msg["geometry_card"])
+    card = seen.get(key, {})
+    if (key == bulk["card"] or key not in basis or msg["layers"] is None or card.get("polarity") != "support"
+            or card.get("kind") not in ("observed", "literature", "research_request")
+            or "surface_orientation" not in card.get("claims", {})):
+        raise Blocked("Explicit slab geometry requires a distinct inspected supporting orientation card")
+    source = doc["sources"][card["source"]]
+    required = dict(parent_sha256=ref["sha256"], miller=msg["miller"], cut=msg["cut"], layers=msg["layers"])
+    actual = fields(decode(source_bytes(snapshot.parent, source)), *required)
+    parameters(actual["miller"], actual["cut"], layers=actual["layers"])
+    if actual != required:
+        raise Blocked("Explicit slab parameters differ from the inspected orientation record")
+    return dict(card=key, locator=card["locator"], sha256=source["sha256"])
 
 
 def search(doc, query):
@@ -235,7 +260,9 @@ def read_card(key, doc, snapshot):
         record["declared_defect"] = defect_description(raw)
     elif raw.lstrip().startswith(b"{"):
         data = decode(raw)
-        if data.get("status_scope") == "retrieval_ranking_only":
+        if "surface_orientation" in card["claims"] and set(data) == {"parent_sha256", "miller", "cut", "layers"}:
+            record["declared_surface_geometry"] = data
+        elif data.get("status_scope") == "retrieval_ranking_only":
             if data.get("whitelist_valid") is not True or data.get("production_ready") is not True:
                 raise ValueError("Unverified retrieval ranking")
             record["retrieval"] = dict(query=data["query"], backend=data["semantic_backend"],

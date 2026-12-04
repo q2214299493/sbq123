@@ -51,6 +51,40 @@ def check_spacing(constraint, bulk, check):
                            number(check["model_sigma"], -1e-30, 50))
 
 
+def projected_orientation(pair, bulk, checks, constraints):
+    from math import gcd
+
+    by_key = {row["constraint"]: row for row in checks}
+    if (not isinstance(pair, list) or len(pair) != 2 or any(string(k) not in by_key for k in pair)
+            or pair[0] == pair[1]):
+        raise ValueError("Orientation requires two named fringe checks in this model")
+    rows = [constraints[key] for key in pair]
+    same_field = (all(row["kind"] == "fringe_spacing" for row in rows)
+                  and all(rows[0].get(key) is not None and rows[0][key] == rows[1].get(key)
+                          for key in ("acquisition", "raw_source", "roi", "calibration")))
+    if not same_field or bulk is None:
+        raise Blocked("Orientation requires two indexed fringes from the same calibrated image and ROI")
+    a, b = [number(row["normal_deg"], -1e-30, 180) for row in rows]
+    measured = abs((a-b+90) % 180 - 90)
+    # Same raster: unknown covariance. Sum the marginal errors as an upper bound.
+    sigma = sum(number(row["uncertainty_normal_deg"], 0, 90) for row in rows)
+    if measured <= 2 * sigma:
+        raise Blocked("Two independent projected normals are not resolved")
+    planes = np.array([integer_plane(by_key[key]["hkl"]) for key in pair])
+    zone = np.cross(*planes)
+    divisor = gcd(*map(int, zone))
+    tested = compare_numeric(measured, angle(*(planes @ bulk.cell.reciprocal())), sigma, 0)
+    if divisor:
+        zone //= divisor
+        if next(component for component in zone if component) < 0:
+            zone = -zone
+    else:
+        tested["status"] = "inconsistent"
+    return dict(tested, input_constraints=pair, angular_sigma_upper_deg=sigma,
+                zone_axis_hypothesis=zone.tolist() if divisor and tested["status"] == "consistent" else None,
+                scope="Unoriented zone line conditional on both assigned in-zone reflections; no atomic positions in depth")
+
+
 def facet_result(constraint, bulk, hkl, proposed, review):
     fields(review, "zone", "edge_direction_deg", "angle_sigma_deg", "locator")
     string(review["locator"])
@@ -303,7 +337,8 @@ def stack_interface(data, refs, recipe):
 
 
 def model(out, root, proposal, references, constraints):
-    fields(proposal, "id", "hypothesis", "assumptions", "recipe", "checks", "adsorption")
+    fields(proposal, "id", "hypothesis", "assumptions", "recipe", "checks", "adsorption",
+           *(["orientation_pair"] if "orientation_pair" in proposal else []))
     key = identifier(proposal["id"])
     string(proposal["hypothesis"])
     if not isinstance(proposal["assumptions"], list) or len(proposal["assumptions"]) > 16:
@@ -326,6 +361,12 @@ def model(out, root, proposal, references, constraints):
         evidence = constraints[ref]
         assessed[ref] = dict(check_observation(evidence, atoms, bulk, recipe, check),
                              measurement_sha256=evidence["measurement_sha256"], source=evidence["raw_source"])
+    if "orientation_pair" in proposal:
+        pair = proposal["orientation_pair"]
+        orientation = projected_orientation(pair, bulk, proposal["checks"], constraints)
+        assessed[pair[0]]["projected_orientation"] = orientation
+        if orientation["status"] == "inconsistent":
+            assessed[pair[0]]["status"] = "inconsistent"
     lattice = indexed_lattice(bulk, proposal["checks"], constraints, assessed)
     verdict = experimental_decision(assessed)
     geometry = None

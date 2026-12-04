@@ -70,7 +70,7 @@ def constraints_for(key, modality, result):
         rows = result["peaks"] if modality == "xrd" else result["fringes"]
         kind = "diffraction_spacing" if modality == "xrd" else "fringe_spacing"
         return {f"{key}/{i}": dict(kind=kind, value=row["d_A"], uncertainty=row["uncertainty_d_A"], units="A",
-                                   **(dict(normal_deg=row["projected_normal_deg"],
+                                   **(dict(roi=row["roi"], normal_deg=row["projected_normal_deg"],
                                            uncertainty_normal_deg=row["uncertainty_projected_normal_deg"])
                                       if kind == "fringe_spacing" else
                                        {name: row[name] for name in ("reflection_family", "uncertainty_budget") if name in row}))
@@ -126,6 +126,8 @@ def measurements(case, entries):
         for name, constraint in constraints_for(key, bound["modality"], values).items():
             constraints[name] = dict(constraint, measurement=key, measurement_sha256=records[key]["sha256"],
                                      raw_source=bound["artifact"], evidence_class="measured_constraint")
+            if constraint["kind"] == "fringe_spacing":
+                constraints[name].update(acquisition=acquisition, calibration=values["calibration"])
     return records, constraints, excluded
 
 
@@ -182,7 +184,7 @@ def read_plan(case_path, plan_path):
         request = plan["initial_hypotheses"]
         if not isinstance(request, dict):
             raise ValueError("Expected an initial hypothesis request")
-        optional_request = [key for key in ("holdout_peaks", "fringe_bindings") if key in request]
+        optional_request = [key for key in ("holdout_peaks", "fringe_bindings", "orientation_pairs") if key in request]
         fields(request, "measurement", "sample_formula", "prototypes", *optional_request)
         identifier(request["measurement"])
         if plan["references"] != {} or plan["candidates"] != []:
@@ -241,6 +243,9 @@ def initial_candidates(out, request, specimen, recorded, constraints):
     try:
         fringe = admitted_fringe_checks(request.get("fringe_bindings", {}), request["prototypes"],
                                        recorded, constraints)
+        orientation = request.get("orientation_pairs", {})
+        if not isinstance(orientation, dict) or not orientation.keys() <= fringe.keys():
+            raise ValueError("Orientation pairs must name a prototype with admitted fringe bindings")
     except Blocked as exc:
         return dict(outcome="abstained", reason=str(exc)), {}
     selected = {name: row for name, row in constraints.items() if row["measurement"] == key}
@@ -256,8 +261,11 @@ def initial_candidates(out, request, specimen, recorded, constraints):
         initial["fringe_bindings"] = fringe
         initial["fringe_scope"] = "Projected spacing screen of the XRD fit using declared indexing; no depth or unique orientation inference"
         for proposal in proposals:
-            checks = fringe.get(proposal["recipe"]["reference"], [])
+            name = proposal["recipe"]["reference"]
+            checks = fringe.get(name, [])
             proposal["checks"] = [*proposal["checks"], *checks]
+            if name in orientation:
+                proposal["orientation_pair"] = orientation[name]
     return initial, candidate_models(out, out, proposals, references, constraints)
 
 

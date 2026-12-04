@@ -106,6 +106,47 @@ def test_distinct_terminations_and_unsupported_second_gap(crystal):
         slab_from_bulk(crystal[:1],[0,0,1],1)
 
 
+@pytest.mark.parametrize("mode", ["supported", "different_plane", "unread", "nonprimitive", "changed_bytes"])
+def test_source_bound_high_index_slab_maps_atoms_to_parent(crystal, tmp_path, mode):
+    parent = poscar(crystal)
+    doc = catalog(parent)
+    doc["recipe"]["bulks"]["source"]["family"] = None
+    geometry = dict(parent_sha256=sha256_bytes(parent), miller=[5,1,0], cut=0, layers=5)
+    raw = json.dumps(geometry).encode()
+    (tmp_path / "bulk.vasp").write_bytes(parent)
+    (tmp_path / "cut.json").write_bytes(raw)
+    doc["sources"]["cut"] = dict(path="cut.json",sha256=sha256_bytes(raw))
+    doc["cards"]["facet"] = dict(source="cut", kind="research_request", polarity="support",
+                                claims=dict(surface_orientation="Declared cut"), note="Fixture", locator="test")
+    c.validate_catalog(doc)
+    snap = tmp_path / "assignment.json"
+    seen = {key:c.read_card(key,doc,snap) for key in doc["cards"] if mode != "unread" or key == "bulk"}
+    msg = dict(action="build", bulk="source", basis=list(seen), reason="Bound cut",
+               miller=geometry["miller"], cut=geometry["cut"], layers=5, geometry_card="facet")
+    if mode == "different_plane":
+        msg["miller"] = [4,1,0]
+    if mode == "nonprimitive":
+        msg["miller"] = [4,2,0]
+    if mode == "changed_bytes":
+        (tmp_path / "cut.json").write_bytes(raw+b" ")
+    rows, cache = {}, {}
+    if mode != "supported":
+        reason = dict(different_plane="differ", unread="inspected", nonprimitive="primitive", changed_bytes="changed")
+        with pytest.raises((Blocked,ValueError), match=reason[mode]):
+            c.act(msg,doc,seen,snap,tmp_path,rows,cache)
+        assert not rows and len(list(tmp_path.glob("*.vasp"))) == 1
+        return
+    key = c.act(msg,doc,seen,snap,tmp_path,rows,cache)["constructed"]
+    row = rows[key]
+    exported = read(tmp_path / row["path"],format="vasp")
+    mapping = row["structural_validation"]["poscar_to_bulk_index_0based"]
+    assert mapping == [0]*5 + [1]*5 and len(exported) == 10
+    assert exported.get_chemical_symbols() == [crystal[i].symbol for i in mapping]
+    assert row["parameters"]["layers"] == 5 and row["parameters"]["miller"] == [5,1,0]
+    assert row["surface_parameter_source"]["sha256"] == sha256_bytes(raw)
+    assert row["structural_validation"]["scientific_qualification"] == "unresolved"
+
+
 def test_cif_poscar_and_severe_overlap(crystal):
     buf=BytesIO()
     write(buf,crystal,format="cif")

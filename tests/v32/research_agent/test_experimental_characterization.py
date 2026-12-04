@@ -321,6 +321,40 @@ def test_initial_model_abstains_when_required_fringe_is_unavailable(tmp_path, mo
     assert not result["candidates"]
 
 
+@pytest.mark.parametrize("mode", ["consistent", "wrong_angle", "different_acquisition"])
+def test_joint_xrd_requires_compatible_projected_fringe_angle(tmp_path, monkeypatch, mode):
+    cell = bulk("Ni", "fcc", a=3.52, cubic=True).cell
+    control, _ = profile(cell, [[1,1,1], [2,0,0], [2,2,0]])
+    y, x = np.mgrid[:100, :160]
+    raster = png((125 + 50*np.cos(2*np.pi*x*.25/1.76) + 50*np.cos(2*np.pi*y*.25/(3.52/np.sqrt(8)))).astype(np.uint8))
+    first = ("hrtem", "instrument_data", raster, dict(FRINGE_SETTINGS, d_range_nm=[.161,.19]))
+    second = dict(FRINGE_SETTINGS, d_range_nm=[.113,.138])
+    inputs, plan = make_case(tmp_path, monkeypatch, dict(xrd=control, first=first,
+                             second=("hrtem", "instrument_data", raster, second)))
+    if mode != "different_acquisition":
+        plan["measurements"]["second"]["acquisition"] = "first"
+    planes = [[2,0,0], [2,2,0] if mode == "wrong_angle" else [0,2,2]]
+    pair = ["first/0", "second/0"]
+    plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula="Ni", prototypes=dict(fcc=cubic_prior()),
+                                      fringe_bindings=dict(fcc=[dict(constraint=k,hkl=h,model_sigma=0)
+                                                               for k,h in zip(pair,planes,strict=True)]),
+                                      orientation_pairs=dict(fcc=pair))
+    row = execute(tmp_path, inputs, plan)["candidates"]["bulk_fcc"]
+    if mode == "different_acquisition":
+        assert row["qualification"]["outcome"] == "unresolved"
+        assert "same calibrated image and ROI" in row["qualification"]["reason"]
+        return
+    angular = row["constraints"]["first/0"]["projected_orientation"]
+    assert angular["measured"] == pytest.approx(90)
+    assert row["constraints"]["second/0"]["status"] == "consistent"
+    assert not row["qualification"]["scientifically_qualified_for_dft"]
+    if mode == "consistent":
+        assert angular["zone_axis_hypothesis"] == [0,1,-1] and row["geometry"]
+    else:
+        assert angular["model"] == pytest.approx(45) and angular["zone_axis_hypothesis"] is None
+        assert row["qualification"]["outcome"] == "rejected" and not row["geometry"]
+
+
 @pytest.mark.parametrize("fraction,outcome", [(0.5, "consistent_hypothesis"), (0.2, "rejected")])
 def test_vacancy_candidate_checks_actual_parent_oxygen_count(tmp_path, monkeypatch, fraction, outcome):
     observed = dict(observable="oxygen_vacancy_fraction", value=fraction, uncertainty=.02, unit="fraction",
