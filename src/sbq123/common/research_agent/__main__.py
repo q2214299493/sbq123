@@ -5,6 +5,7 @@ from pathlib import Path
 
 from . import atomistic, atomistic_qualification, characterization, session_commands, structure_assessment
 from .contracts import Blocked
+from . import structure_recovery
 from .loop import run
 from .model_adapter import doctor
 from .recording import replay, verified
@@ -19,6 +20,7 @@ def main():
     structure_assessment.arguments(commands)
     atomistic_qualification.arguments(commands)
     characterization.arguments(commands)
+    structure_recovery.arguments(commands)
     diag = commands.add_parser("doctor")
     diag.add_argument("--model-config", required=True, type=Path)
     launch = commands.add_parser("run")
@@ -39,6 +41,8 @@ def main():
             action.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "recover-structure":
+            return structure_recovery.cli(args)
         if args.command == "characterize":
             return characterization.cli(args)
         if args.command == "assess-structures":

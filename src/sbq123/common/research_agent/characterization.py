@@ -41,6 +41,29 @@ def reviewed_measurement(raw, modality, p):
     return dict(method="reviewed_observable_import", observation=doc, scope="external measurement and method provenance")
 
 
+def reviewed_diffraction(raw, settings):
+    from .measurement_images import number
+
+    fields(settings)
+    doc = fields(decode(raw), "peaks", "method", "locator", "uncertainty_scope")
+    for name in ("method", "locator", "uncertainty_scope"):
+        string(doc[name])
+    peaks = doc["peaks"]
+    if not isinstance(peaks, list) or not 1 <= len(peaks) <= 40:
+        raise ValueError("Supply 1–40 published diffraction lines")
+    families = set()
+    for row in peaks:
+        fields(row, "d_A", "uncertainty_d_A", "reflection_family")
+        family = identifier(row["reflection_family"])
+        if family in families:
+            raise ValueError("Publish one observation per diffraction family")
+        families.add(family)
+        number(row["d_A"], 0, 100)
+        number(row["uncertainty_d_A"], 0, row["d_A"])
+    return dict(doc, reported_method=doc["method"], method="reviewed_diffraction_spacings",
+                scope="transcribed measured spacings; recorded uncertainty scope applies")
+
+
 def measures(acquisition, raw, settings):
     from .diffraction import xrd
     from .measurement_images import elemental, lattice, particles
@@ -57,7 +80,8 @@ def measures(acquisition, raw, settings):
                           interpretation_limit="Image contrast does not assign elements or recover atomic columns in depth")
         return result
     if method == "xrd":
-        return xrd(raw, representation, settings)
+        return (reviewed_diffraction(raw, settings) if representation == "reviewed_measurement"
+                else xrd(raw, representation, settings))
     if method == "stem_eds":
         return elemental(raw, representation, settings)
     if method == "particle_size":
@@ -507,11 +531,49 @@ def intake_model_requirements(modality, specimen, prototypes, constraints):
     return absent + ([] if constraints else [observation]) + structural
 
 
-def run_intake(path, output):
+def recovery_questions(modality, missing_for_measurement, missing_model):
+    """Prioritize scientifically material user answers after source discovery."""
+    calibration = [key for key in missing_for_measurement if key.startswith((
+        "calibration", "radiation", "wavelength", "angle_sigma", "instrument", "curve", "registration", "elements"))]
+    questions = []
+    if calibration:
+        questions.append(dict(fields=calibration, reason="These values convert the recorded signal to physical constraints.",
+                              question="Can you share the acquisition calibration or original instrument export?"))
+    identity = [k for k in ("sample_id", "state", "formula") if k in missing_model]
+    if identity:
+        questions.append(dict(fields=identity, reason="These identify the sample scope and eligible structural priors.",
+                              question="What are the sample label, preparation state and composition for the missing fields?"))
+    if modality != "xrd" and not questions and missing_model:
+        questions.append(dict(fields=missing_model, reason="A projected observation alone leaves three-dimensional alternatives.",
+                              question="Is there calibrated diffraction or independent structural evidence from this specimen?"))
+    return questions[:2]
+
+
+def recover_intake(out, data, provenance, recovery):
+    from .structure_recovery import recover
+
+    specimen = data["specimen"]
+    report = recover(out / "recovery", formula=specimen.get("formula"),
+                     publication=specimen.get("publication_identity", {}).get("doi"), **recovery)
+    if not data["prototypes"]:
+        for key, row in report["structures"].items():
+            if row["diffraction_prior"] is not None:
+                data["prototypes"][key] = row["diffraction_prior"]
+                provenance["prototypes/" + key] = [dict(kind="independent_database", source=dict(row["source"], path="recovery/" + row["source"]["path"]),
+                    verification="ordered_cif_and_formula_consistent", scope=row["scope"])]
+    raw = (out / "recovery/recovery.json").read_bytes()
+    return dict(path="recovery/recovery.json", sha256=sha256_bytes(raw), status=report["status"])
+
+
+def run_intake(path, output, *, recovery=None):
     """Observe one acquisition and optionally build an exploratory XRD hypothesis."""
     path = Path(path).resolve(strict=True)
     manifest_raw = bounded_bytes(path)
-    doc = fields(decode(manifest_raw), "schema", "artifact", "modality", "representation", "supplements")
+    doc = decode(manifest_raw)
+    extra = ["holdout_peaks"] if isinstance(doc, dict) and "holdout_peaks" in doc else []
+    fields(doc, "schema", "artifact", "modality", "representation", "supplements", *extra)
+    if extra and doc["modality"] != "xrd":
+        raise ValueError("Peak holdout is supported for diffraction intake only")
     if doc["schema"] != "sbq123-characterization-intake/1":
         raise ValueError("Expected an exploratory characterization intake")
     if doc["modality"] not in MODALITIES or doc["representation"] not in REPRESENTATIONS:
@@ -540,22 +602,28 @@ def run_intake(path, output):
             constraints[key] = dict(row, measurement="observed", measurement_sha256=record["sha256"],
                                     raw_source=artifact, evidence_class="measured_constraint",
                                     applicability="one acquisition; supplement metadata as declared")
-    missing_model = intake_model_requirements(doc["modality"], data["specimen"], data["prototypes"], constraints)
     out.mkdir()
     published = False
     try:
+        recovered = recover_intake(out, data, provenance, recovery) if recovery is not None and not error else None
+        missing_model = intake_model_requirements(doc["modality"], data["specimen"], data["prototypes"], constraints)
         model = dict(outcome="abstained", reason_code="measurement_blocked" if error else
                      "missing_model_inputs" if doc["modality"] == "xrd" else "unsupported_single_acquisition_model",
                      reason=error or "Available evidence does not support the current intake construction method")
         candidates = {}
         if doc["modality"] == "xrd" and constraints and not missing_model:
             model, candidates = initial_candidates(
-                out, dict(measurement="observed", sample_formula=data["specimen"]["formula"], prototypes=data["prototypes"]),
+                out, dict(measurement="observed", sample_formula=data["specimen"]["formula"], prototypes=data["prototypes"],
+                          holdout_peaks=doc.get("holdout_peaks", [])),
                 data["specimen"], {"observed": record}, constraints)
             if model["outcome"] == "abstained":
                 model["reason_code"] = "insufficient_indexed_evidence"
         for row in candidates.values():
             row["qualification"].update(scientifically_qualified_for_dft=False, execution_authorization=[])
+            if recovered and row.get("geometry") and row["recipe"]["kind"] == "reference":
+                from .structure_recovery import portable_bulk_formats
+
+                row["geometry"]["formats"] = portable_bulk_formats(out / row["geometry"]["path"], out)
             row["parameter_provenance"] = dict(
                 lattice=dict(kind="algorithmic_inference", measurement_sha256=record["sha256"],
                              raw_sha256=artifact["sha256"], scope="ordered prototype fit conditional on indexing"),
@@ -566,6 +634,7 @@ def run_intake(path, output):
                     identity_status="unverified", same_specimen="unknown", same_batch="unknown",
                     supplied_specimen=data["specimen"], measurement=record, constraints=constraints,
                     parameter_provenance=provenance, missing_for_measurement=missing, missing_for_model=missing_model,
+                    recovery=recovered, next_questions=recovery_questions(doc["modality"], missing, missing_model),
                     unresolved_structural_parameters=[
                         "orientation_and_surface_termination", "particle_morphology", "interface_registration",
                         "defect_location_and_concentration"],
@@ -586,15 +655,24 @@ def arguments(commands):
     mode.add_argument("--intake", type=Path, help="One hash-bound acquisition for exploratory measurement and modeling")
     action.add_argument("--plan", type=Path)
     action.add_argument("--out", required=True, type=Path)
+    action.add_argument("--recover", action="store_true", help="Search public records for missing exploratory inputs")
+    action.add_argument("--cod", action="append", default=[], help="Known public COD record locator, optionally repeated")
+    action.add_argument("--exclude-cod", action="append", default=[], help="Hold a COD reference out of recovery")
+    action.add_argument("--exclude-doi", action="append", default=[], help="Hold an entire reference publication out")
     action.add_argument("--compare-case", type=Path, help="Compare a second reviewed case without pooling its evidence")
     action.add_argument("--compare-plan", type=Path, help="Hash-bound measurement plan for the comparison case")
 
 
 def cli(args):
+    recovery = dict(cod=getattr(args, "cod", []), exclude_cods=getattr(args, "exclude_cod", []),
+                    exclude_dois=getattr(args, "exclude_doi", []))
+    recover_enabled = getattr(args, "recover", False)
+    if (recover_enabled and args.intake is None) or (any(recovery.values()) and not recover_enabled):
+        raise ValueError("Public recovery requires --intake and --recover")
     if args.intake is not None:
         if args.plan or args.compare_case or args.compare_plan:
             raise ValueError("Exploratory intake cannot be combined with a reviewed case or comparison")
-        result = run_intake(args.intake, args.out)
+        result = run_intake(args.intake, args.out, recovery=recovery if recover_enabled else None)
         print(json.dumps(dict(status=result["status"], result=str(args.out / "result.json"),
                               reason=result["measurement"]["error"],
                               missing=result["missing_for_measurement"] + result["missing_for_model"],

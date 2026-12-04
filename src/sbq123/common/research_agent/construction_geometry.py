@@ -57,11 +57,14 @@ def expand_ordered_crystal(formula, group, setting, cellpar, sites):
     return atoms
 
 
-def crystal_description(raw):
+def crystal_description(raw, *, partial=False):
     """Read explicit, unit-labelled ordered sites from JSON or a short text excerpt."""
     required = ("formula", "space_group", "setting", "cell_A_deg", "sites")
     if raw.lstrip().startswith(b"{"):
-        return fields(decode(raw), *required)
+        document = decode(raw)
+        if partial and isinstance(document, dict):
+            return fields(document, *(set(required) & document.keys()))
+        return fields(document, *required)
 
     from fractions import Fraction
 
@@ -84,7 +87,7 @@ def crystal_description(raw):
             description[label] = (coordinates(value) if label == "cell_A_deg"
                                   else int(value) if label in ("space_group", "setting") else string(value))
     missing = set(required) - description.keys()
-    if missing:
+    if missing and not partial:
         raise Blocked("Explicit crystal description is missing: " + ", ".join(sorted(missing)))
     return description
 
