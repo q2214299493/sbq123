@@ -464,6 +464,9 @@ def materialize_defect_orbits(supercell, orbits, dopant, expected, limit):
         candidates.append((atoms,dict(row,generated_to_supercell_0based=keep)))
     return candidates,failures
 
+MIN_COVALENT_DISTANCE_FRACTION = .55
+
+
 def validate_geometry(atoms):
     from ase.data import covalent_radii
     from .configuration_geometry import neighbors
@@ -472,7 +475,8 @@ def validate_geometry(atoms):
         raise Blocked("Candidate geometry outside bounded atom or coordinate domain")
     edges, clashes = neighbors(atoms, .65)
     radii = covalent_radii[atoms.numbers]
-    too_close = any(edge["distance_A"] < .55 * sum(radii[index - 1] for index in edge["atoms"]) for edge in edges)
+    too_close = any(edge["distance_A"] < MIN_COVALENT_DISTANCE_FRACTION *
+                    sum(radii[index - 1] for index in edge["atoms"]) for edge in edges)
     if clashes or too_close:
         raise Blocked("Severe interatomic overlaps in candidate coordinates")
 

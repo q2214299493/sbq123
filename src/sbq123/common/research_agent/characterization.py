@@ -837,7 +837,8 @@ def spatial_registration(root, ref, records):
         matrix=np.asarray(row["affine_px"],dtype=float)
         if matrix.shape!=(2,3) or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix[:,:2]))<1e-9 or np.linalg.cond(matrix[:,:2])>1e3:
             raise ValueError("Expected an invertible 2D affine map in pixels")
-        number(row["rms_residual_px"],0,1e4)
+        if number(row["rms_residual_px"],-1e-30,1e4) < 0:
+            raise ValueError("Registration residual must be nonnegative")
         string(row["locator"])
         results.append(dict(status="reviewed_projected_registration" if reviewed else "pending_independent_review",
                             scope="2D raster correspondence", detail=row, evidence=ref))

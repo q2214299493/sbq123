@@ -109,7 +109,45 @@ def slab_face(atoms, face):
     return outward, plane
 
 
-def append_reviewed_fragment(atoms, row, sources, data, parent_count, outward, outer_plane):
+def vacuum_clearance(slab, fragment, root, outward, outer_plane):
+    """Screen the approved site and a rigid straight path out of the selected face."""
+    import numpy as np
+    from ase.data import covalent_radii
+    from ase.geometry import find_mic
+    from .experimental_models import MIN_COVALENT_DISTANCE_FRACTION
+
+    def displacement(points):
+        delta = slab.positions[None, :, :] - points[:, None, :]
+        return find_mic(delta.reshape(-1,3), slab.cell, pbc=slab.pbc)[0].reshape(delta.shape)
+
+    tolerance = 1e-5
+    radius = covalent_radii[slab.numbers]
+    root_height = slab.positions[root] @ outward
+    recessed = outer_plane-root_height > tolerance
+    if recessed:
+        # An exposed recess sees vacuum toward this face and substrate in the opposite direction.
+        delta = displacement(slab.positions[[root]])[0]
+        depth = delta @ outward
+        occupied_column = np.linalg.norm(delta-depth[:,None]*outward,axis=1) < radius
+        if np.any(occupied_column & (depth > tolerance)) or not np.any(occupied_column & (depth < -tolerance)):
+            raise Blocked("Reviewed site is buried or its local exposure is unresolved")
+    height = fragment.positions @ outward - root_height
+    if np.any(height <= tolerance):
+        raise Blocked("Adsorbate crosses or touches the local anchor plane")
+    delta = displacement(fragment.positions)
+    # Closest approach along t >= 0, where t is translation of the fragment into vacuum.
+    advance = np.maximum(0,delta @ outward)
+    closest = np.linalg.norm(delta-advance[:,:,None]*outward,axis=2)
+    overlap = np.maximum(.65, MIN_COVALENT_DISTANCE_FRACTION *
+                         (covalent_radii[fragment.numbers][:,None]+radius[None,:]))
+    if np.any(closest < overlap):
+        raise Blocked("Adsorbate has no collision-free directed path to vacuum")
+    return dict(site_exposure="recessed" if recessed else "outermost",
+                minimum_local_height_A=float(height.min()),
+                minimum_vacuum_path_margin_A=float(np.min(closest-overlap)))
+
+
+def append_reviewed_fragment(atoms, row, sources, data, slab, outward, outer_plane):
     import numpy as np
     from sbq123.common.artifacts.artifact_io import require_sha256
     from .configuration_geometry import structure
@@ -121,8 +159,10 @@ def append_reviewed_fragment(atoms, row, sources, data, parent_count, outward, o
             or sha256_bytes(data[key]) != row["sha256"]):
         raise Blocked("Adsorption placement does not bind the exact fragment")
     fragment = structure(data[key],"xyz",[False,False,False])
+    if len(atoms) + len(fragment) > MAX_STRUCTURE_ATOMS:
+        raise Blocked("Placement exceeds the shared coordinate budget")
     root, anchor = row["surface_atom"],row["binding_atom"]
-    if type(root) is not int or not 0 <= root < parent_count or type(anchor) is not int or not 0 <= anchor < len(fragment):
+    if type(root) is not int or not 0 <= root < len(slab) or type(anchor) is not int or not 0 <= anchor < len(fragment):
         raise Blocked("Adsorption placement needs valid mapped slab and fragment atoms")
     bounds = row["contact_bounds_A"]
     if not isinstance(bounds,list) or len(bounds)!=2:
@@ -134,15 +174,11 @@ def append_reviewed_fragment(atoms, row, sources, data, parent_count, outward, o
             or not np.isclose(np.linalg.det(rotation),1,atol=1e-7,rtol=0)
             or offset.shape!=(3,) or not np.isfinite(offset).all()):
         raise Blocked("Invalid reviewed rigid rotation or contact displacement")
-    # Tolerance only absorbs coordinate serialization roundoff.
-    if outer_plane - float(outward @ atoms.positions[root]) > 1e-5:
-        raise Blocked("Reviewed anchor is outside the chosen outermost surface plane")
     if float(outward@offset)<=0:
         raise Blocked("Placement displacement points through the selected slab face")
-    fragment.positions = (fragment.positions-fragment.positions[anchor]) @ rotation.T + atoms.positions[root]+offset
+    fragment.positions = (fragment.positions-fragment.positions[anchor]) @ rotation.T + slab.positions[root]+offset
+    accessibility = vacuum_clearance(slab,fragment,root,outward,outer_plane)
     height = fragment.positions @ outward - outer_plane
-    if np.any(height <= 1e-5):
-        raise Blocked("Adsorbate crosses or touches the outermost slab plane")
     start = len(atoms)
     atoms += fragment
     distance = atoms.get_distance(root,start+anchor,mic=True)
@@ -150,7 +186,8 @@ def append_reviewed_fragment(atoms, row, sources, data, parent_count, outward, o
         raise Blocked("Periodic contact differs from the reviewed distance range")
     return dict(site=identifier(row["site"]), fragment_sha256=row["sha256"], atoms=list(range(start,len(atoms))),
                 surface_atom_0based=root, binding_atom_0based=anchor, min_image_contact_A=float(distance),
-                species=fragment.get_chemical_formula(), minimum_exterior_height_A=float(height.min()))
+                species=fragment.get_chemical_formula(), minimum_exterior_height_A=float(height.min()),
+                **accessibility)
 
 
 def reviewed_rigid_geometry(sources, data, recipe, plan, output):
@@ -174,9 +211,10 @@ def reviewed_rigid_geometry(sources, data, recipe, plan, output):
     if not isinstance(plan["placements"],list) or not 1 <= len(plan["placements"]) <= 4:
         raise ValueError("Supply up to four independently reviewed placements")
     atoms = structure(raw,"vasp",[True,True,False])
-    count = len(atoms)
+    slab = atoms.copy()
+    count = len(slab)
     outward, outer_plane = slab_face(atoms,plan["face"])
-    rows = [append_reviewed_fragment(atoms,row,sources,data,count,outward,outer_plane) for row in plan["placements"]]
+    rows = [append_reviewed_fragment(atoms,row,sources,data,slab,outward,outer_plane) for row in plan["placements"]]
     if len({row["site"] for row in rows})!=len(rows):
         raise Blocked("Duplicate site identity in co-adsorption placement")
     validate_geometry(atoms)
@@ -190,6 +228,7 @@ def reviewed_rigid_geometry(sources, data, recipe, plan, output):
                    support_output_indices_0based=[mapping[i] for i in range(count)], placements=rows,
                    slab_sha256=plan["slab_sha256"], face=plan["face"], outward_normal=outward.tolist(),
                    outermost_plane_A=outer_plane, scientifically_qualified_for_dft=False,
+                   accessibility_method="directed slab-normal path with periodic hard-contact screening",
                    authorization=[], execution_authorization=[], production_status="AWAITING_APPROVAL",
                    interpretation="Unrelaxed evidence-bound rigid geometry; adsorption stability is unresolved")
     write_json_exclusive(output/"result.json",{"reviewed_placement":receipt})

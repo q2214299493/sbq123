@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from urllib.error import HTTPError
 
 from ase import Atoms
-from ase.build import bulk
+from ase.build import bulk, surface
 from ase.io import write
 import numpy as np
 from PIL import Image
@@ -15,6 +15,7 @@ from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_file
 from sbq123.common.research_agent import atomistic_geometry, characterization, structure_recovery
 from sbq123.common.research_agent.contracts import Blocked
 from sbq123.common.research_agent.experimental_models import oxide_defect_candidates
+from sbq123.common.research_agent.measurement_images import mapped_fringe, registered_element_support
 from test_cycle6_structural_modeling import acquisition
 from test_evidence_guided_intake import put
 from test_structure_recovery import crystal
@@ -90,7 +91,7 @@ def test_datacite_preserves_publication_file_and_provider_identity(tmp_path, mon
     assert wrong["events"][-1]["source"] == "datacite"
 
 
-@pytest.mark.parametrize("mode", ["applied", "pending", "wrong_direction", "singular", "calibration", "blocked",
+@pytest.mark.parametrize("mode", ["applied", "zero_residual", "pending", "wrong_direction", "singular", "invalid", "calibration", "blocked",
                                   "different_specimen", "different_treatment"])
 def test_multimodal_transform_and_blocked_exit(tmp_path, monkeypatch, mode):
     root = tmp_path / "inputs"
@@ -135,9 +136,12 @@ def test_multimodal_transform_and_blocked_exit(tmp_path, monkeypatch, mode):
         matrix = [[0, 1, -7], [-1, 0, 145]]
     if mode == "singular":
         matrix = [[0, -1, 145], [0, 0, 7]]
+    if mode == "invalid":
+        matrix = [[0, -1], [1, 0]]
     ref = put(root, "spatial.json", dict(registrations=[
         {"from": "h", "to": "e", "raw_sha256": [hraw["sha256"], eraw["sha256"]], "affine_px": matrix,
-         "fiducials_px": landmarks, "rms_residual_px": .5, "locator": "fixture landmark list"}]))
+         "fiducials_px": landmarks, "rms_residual_px": 0 if mode == "zero_residual" else .5,
+         "locator": "fixture landmark list"}]))
     monkeypatch.setattr(characterization, "approved",
                         lambda kind, digest: mode != "pending" and kind == "experimental_spatial_registration"
                         and digest == ref["sha256"])
@@ -152,7 +156,7 @@ def test_multimodal_transform_and_blocked_exit(tmp_path, monkeypatch, mode):
     measurement = result["measurements"]["h"]
     assert measurement["acquisition"]["id"] == "h" and measurement["acquisition"]["modality"] == "haadf_stem"
     assert measurement["acquisition"]["artifact"]["sha256"] == hraw["sha256"]
-    if mode == "applied":
+    if mode in ("applied", "zero_residual"):
         receipt = result["registered_spatial_relationships"][0]
         mapped = receipt["projected_measurements"]["h/0"]
         assert mapped["normal_deg"] == pytest.approx(90)
@@ -177,6 +181,71 @@ def test_multimodal_transform_and_blocked_exit(tmp_path, monkeypatch, mode):
             assert result["acquisition_inputs"]["h"]["supplied_specimen"] == specimen
         if mode.startswith("different"):
             assert result["contradictions"]
+
+
+@pytest.mark.parametrize("drift", [-5e-8, 0, 5e-8])
+@pytest.mark.parametrize("roi", [[0, 0, 12, 10], [0, 2, 7, 10], [3, 2, 9, 8]])
+def test_registered_eds_image_edge_is_a_coordinate_bound(drift, roi):
+    scale = dict(nm_per_px=.01, uncertainty_nm_per_px=.0001)
+    image = np.arange(120, dtype=float).reshape(10, 12)
+    matrix = np.array([[1., 0, drift], [0, 1., -drift]])
+    fringe = dict(roi=roi, normal_deg=90, value=2., uncertainty=.02, uncertainty_normal_deg=1.)
+    fit = dict(declared_rms_px=0, registration_fractional_bound=0)
+    projection = mapped_fringe(fringe,matrix,(image.shape,image.shape),scale,scale,fit)
+    assert projection["status"] == "registered"
+    settings = dict(elements=["Ni"], thresholds_q95=[.25,.5])
+    result = registered_element_support([image],settings,projection["roi_polygon_target_px"],matrix,roi,0)
+    x0,y0,x1,y1 = roi
+    assert result["pixel_count"] == (x1-x0)*(y1-y0)
+    assert result["support_fraction"]["Ni"] == np.mean(image[y0:y1,x0:x1]>=.5*np.quantile(image,.95))
+
+
+@pytest.mark.parametrize("scenario", ["Fe110", "Fe310", "recessed", "buried", "wrong_face", "nonorthogonal",
+                                      "coadsorption", "periodic_overhang", "fragment_beneath_shelf"])
+def test_reviewed_slab_accessibility_uses_local_vacuum_not_global_height(tmp_path, monkeypatch, scenario):
+    if scenario in ("Fe110","Fe310"):
+        miller = (1,1,0) if scenario == "Fe110" else (3,1,0)
+        support = surface(bulk("Fe","bcc",a=2.87,cubic=True),miller,layers=6,vacuum=8)
+        roots = [int(np.argmax(support.positions[:,2]))]
+    else:
+        # Recess and covered columns share the lower terrace at z=7. Lattice underneath
+        # anchors the recess. Gap and shadow checks can distinguish their lateral positions.
+        coords = [[0,0,7],[4,0,7],[8,0,7],[0,0,4.5],[4,0,4.5],[8,0,4.5],[0,0,9.5]]
+        if scenario=="periodic_overhang":
+            coords[6][0]=11.25
+        if scenario=="fragment_beneath_shelf":
+            coords[6]=[2.5,0,10.2]
+        cell = [[12,0,0],[2,6,0],[1,0,20]] if scenario=="nonorthogonal" else [12,6,20]
+        support=Atoms("Fe7",positions=coords,cell=cell,pbc=[True,True,False])
+        roots = {"buried":[0],"wrong_face":[4],"periodic_overhang":[0],
+                 "fragment_beneath_shelf":[1],"coadsorption":[1,2]}.get(scenario,[1])
+    buf = StringIO()
+    write(buf,support,format="vasp")
+    data=dict(slab=buf.getvalue().encode(),fragment=b"1\nfixture\nH 0 0 0\n")
+    if scenario=="fragment_beneath_shelf":
+        data["fragment"]=b"2\nfixture\nC 0 0 0\nO -1.15 0 0\n"
+    sources={key:dict(sha256=sha256_bytes(raw)) for key,raw in data.items()}
+    rows=[dict(site=f"site{i}",fragment="fragment",sha256=sources["fragment"]["sha256"],
+               surface_atom=root,binding_atom=0,rotation=np.eye(3).tolist(),
+               offset_A=[0,0,1.55],contact_bounds_A=[1.54,1.56]) for i,root in enumerate(roots)]
+    plan=dict(schema="sbq123-reviewed-rigid-adsorption/1",slab_sha256=sources["slab"]["sha256"],
+              surface_family="iron",face="top",source=dict(locator="fixture",review_scope="geometry"),placements=rows)
+    data["plan"]=json.dumps(plan).encode()
+    sources["plan"]=dict(sha256=sha256_bytes(data["plan"]))
+    monkeypatch.setattr("sbq123.common.evidence.trust.approved",
+                        lambda kind,digest: kind=="adsorption_placement" and digest==sources["plan"]["sha256"])
+    recipe=dict(plan="plan",slab="slab",surface_family="iron")
+    out=tmp_path/"output"
+    if scenario in ("buried","wrong_face","periodic_overhang","fragment_beneath_shelf"):
+        with pytest.raises(Blocked,match="exposure|buried|vacuum"):
+            atomistic_geometry.reviewed_rigid_geometry(sources,data,recipe,plan,out)
+        assert not out.exists()
+    else:
+        atomistic_geometry.reviewed_rigid_geometry(sources,data,recipe,plan,out)
+        receipt=json.loads((out/"result.json").read_bytes())["reviewed_placement"]
+        assert len(receipt["placements"])==len(roots) and not receipt["execution_authorization"]
+        if scenario in ("recessed","nonorthogonal","coadsorption"):
+            assert all(row["minimum_exterior_height_A"]<0 for row in receipt["placements"])
 
 
 @pytest.mark.parametrize("face, root, case", [

@@ -7,6 +7,9 @@ import numpy as np
 from .contracts import Blocked, fields
 
 
+PIXEL_EDGE_TOLERANCE = 1e-7
+
+
 def number(value, lower, upper):
     if type(value) not in (int, float) or not lower < value <= upper:
         raise ValueError(f"Expected a finite number in ({lower}, {upper}]")
@@ -303,7 +306,8 @@ def mapped_fringe(row, matrix, shapes, source_scale, target_scale, fit):
     result = dict(roi_polygon_target_px=mapped.tolist(),
                   roi_polygon_target_nm=(mapped*target_scale["nm_per_px"]).tolist())
     residual = fit["declared_rms_px"]
-    if np.any(mapped<residual-1e-7) or np.any(mapped>np.asarray(shapes[1][::-1])-1-residual+1e-7):
+    if (np.any(mapped < residual - PIXEL_EDGE_TOLERANCE)
+            or np.any(mapped > np.asarray(shapes[1][::-1]) - 1 - residual + PIXEL_EDGE_TOLERANCE)):
         return result|dict(status="out_of_target_field")
     theta=np.deg2rad(row["normal_deg"])
     q=np.linalg.solve(a.T,np.array([np.cos(theta),np.sin(theta)]))
@@ -326,17 +330,18 @@ def registered_element_support(maps, settings, projected, matrix, original_roi, 
     """Assess the observed channels only inside a registered fringe footprint."""
     if maps is None:
         return None
-    bmin=np.floor(np.min(projected,axis=0)).astype(int)
-    bmax=np.ceil(np.max(projected,axis=0)).astype(int)
-    x0,y0=bmin
-    x1,y1=bmax+1
+    # Use the same clipped pixel window for coordinates and channel slices.
+    x0,y0 = np.maximum(0, np.floor(np.min(projected,axis=0)).astype(int))
+    x1,y1 = np.minimum(maps[0].shape[::-1], np.ceil(np.max(projected,axis=0)).astype(int)+1)
+    if x0 >= x1 or y0 >= y1:
+        return dict(status="no_valid_overlap",elements=[])
     yy,xx=np.mgrid[y0:y1,x0:x1]
     a,b=matrix[:,:2],matrix[:,2]
     inverse=np.linalg.inv(a)
     native=(np.column_stack((xx.ravel(),yy.ravel()))-b)@inverse.T
     shrink=residual*np.linalg.norm(inverse,axis=1)
-    valid=np.all((native>=np.asarray(original_roi[:2])+shrink) &
-                 (native<=np.asarray(original_roi[2:])-1-shrink),axis=1)
+    valid=np.all((native >= np.asarray(original_roi[:2])+shrink-PIXEL_EDGE_TOLERANCE) &
+                 (native <= np.asarray(original_roi[2:])-1-shrink+PIXEL_EDGE_TOLERANCE),axis=1)
     if not valid.any():
         return dict(status="no_valid_overlap",elements=[])
     fractions={}
