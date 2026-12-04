@@ -321,7 +321,7 @@ def test_initial_model_abstains_when_required_fringe_is_unavailable(tmp_path, mo
     assert not result["candidates"]
 
 
-@pytest.mark.parametrize("mode", ["consistent", "wrong_angle", "different_acquisition"])
+@pytest.mark.parametrize("mode", ["consistent", "wrong_angle", "wrong_spacing", "different_acquisition"])
 def test_joint_xrd_requires_compatible_projected_fringe_angle(tmp_path, monkeypatch, mode):
     cell = bulk("Ni", "fcc", a=3.52, cubic=True).cell
     control, _ = profile(cell, [[1,1,1], [2,0,0], [2,2,0]])
@@ -334,6 +334,8 @@ def test_joint_xrd_requires_compatible_projected_fringe_angle(tmp_path, monkeypa
     if mode != "different_acquisition":
         plan["measurements"]["second"]["acquisition"] = "first"
     planes = [[2,0,0], [2,2,0] if mode == "wrong_angle" else [0,2,2]]
+    if mode == "wrong_spacing":
+        planes[1] = [0,4,4]  # Same direction and angle, different lattice spacing.
     pair = ["first/0", "second/0"]
     plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula="Ni", prototypes=dict(fcc=cubic_prior()),
                                       fringe_bindings=dict(fcc=[dict(constraint=k,hkl=h,model_sigma=0)
@@ -345,6 +347,13 @@ def test_joint_xrd_requires_compatible_projected_fringe_angle(tmp_path, monkeypa
         assert "same calibrated image and ROI" in row["qualification"]["reason"]
         return
     angular = row["constraints"]["first/0"]["projected_orientation"]
+    if mode == "wrong_spacing":
+        assert angular["zone_axis_hypothesis"] is None
+        assert angular["status"] == "unresolved"
+        assert row["constraints"]["first/0"]["status"] == "consistent"
+        assert row["constraints"]["second/0"]["status"] == "inconsistent"
+        assert row["qualification"]["outcome"] == "rejected" and not row["geometry"]
+        return
     assert angular["measured"] == pytest.approx(90)
     assert row["constraints"]["second/0"]["status"] == "consistent"
     assert not row["qualification"]["scientifically_qualified_for_dft"]

@@ -407,13 +407,46 @@ def intake_supplements(root, supplements, artifact_sha):
                 if key in data[section] and sha256_json(data[section][key]) != sha256_json(parameter):
                     raise Blocked("Conflicting supplements for " + section + "/" + key)
                 data[section][key] = parameter
-                provenance.setdefault(section + "/" + key, []).append(source)
+                provenance.setdefault(section + "/" + key, []).append(source.copy())
     return data, provenance
 
 
+def image_intake(raw, settings, missing):
+    from .measurement_images import FFT_CONTROLS, lattice, number
+
+    if "calibration" in settings:
+        scale = settings["calibration"]
+        if isinstance(scale, dict) and "bar_roi" in scale:
+            fields(scale, "bar_roi", "length_nm", "length_sigma_nm", "threshold", "endpoint_sigma_px")
+        else:
+            if not isinstance(scale, dict) or "reference" not in scale:
+                raise ValueError("Pixel calibration requires a reference")
+            fields(scale, "nm_per_px", "reference", *(scale.keys() & {"uncertainty_nm_per_px"}))
+            string(scale["reference"])
+            number(scale["nm_per_px"], 0, 1e9)
+            if scale.get("uncertainty_nm_per_px") is None:
+                missing.append("calibration.uncertainty_nm_per_px")
+            else:
+                number(scale["uncertainty_nm_per_px"], 0, scale["nm_per_px"])
+    if not missing:
+        return None
+    controls = {key: settings[key] for key in FFT_CONTROLS if key in settings}
+    values = lattice(raw, controls, pixel_only=True)
+    effective = values["settings"].copy()
+    if "calibration.uncertainty_nm_per_px" in missing:
+        scale = settings["calibration"]
+        values["nominal_scale"] = scale
+        for fringe in values["fringes"]:
+            if "period_px" in fringe:
+                fringe["nominal_period_A"] = 10 * scale["nm_per_px"] * fringe["period_px"]
+        effective["calibration"] = scale
+        values["nominal_scope"] = "Scale uncertainty unknown; no physical model constraint"
+    return values, sorted(set(missing) - effective.keys()), False, effective
+
+
 def intake_measurement(acquisition, raw, settings):
-    from .diffraction import xrd
-    from .measurement_images import gray_image, lattice
+    from .diffraction import XRD_CONTROLS, xrd
+    from .measurement_images import gray_image
 
     modality, representation = (acquisition[name] for name in ("modality", "representation"))
     required = set() if representation == "reviewed_measurement" else set(MEASUREMENT_INPUTS.get(modality, ()))
@@ -421,34 +454,57 @@ def intake_measurement(acquisition, raw, settings):
         settings = {"curve": None, **settings}
     missing = sorted(required - settings.keys())
     if modality in ("hrtem", "stem") and representation in ("instrument_data", "published_figure"):
-        from .measurement_images import number
-
-        scale = settings.get("calibration")
-        nominal = (isinstance(scale, dict) and "nm_per_px" in scale
-                   and scale.get("uncertainty_nm_per_px") is None)
-        if missing or nominal:
-            values = lattice(raw, None, pixel_only=True)
-            if nominal:
-                missing.append("calibration.uncertainty_nm_per_px")
-                factor = number(scale["nm_per_px"], 0, 1e9)
-                string(scale["reference"])
-                values["nominal_scale"] = scale
-                for fringe in values["fringes"]:
-                    if "period_px" in fringe:
-                        fringe["nominal_period_A"] = 10 * factor * fringe["period_px"]
-                values["nominal_scope"] = "Scale uncertainty unknown; no physical model constraint"
-            return values, missing, False
-    if modality == "xrd" and representation == "instrument_data" and missing:
-        return xrd(raw, representation, None, angular_only=True), missing, False
+        preview = image_intake(raw, settings, missing)
+        if preview is not None:
+            return preview
+    if modality == "xrd" and missing and (representation == "instrument_data" or "curve" in settings):
+        controls = {key: settings[key] for key in (*XRD_CONTROLS, "curve") if key in settings}
+        values = xrd(raw, representation, controls, angular_only=True)
+        effective = values["settings"]
+        return values, sorted(set(missing) - effective.keys()), False, effective
     if missing and representation == "published_figure":
         image = gray_image(raw, color=True)
-        return dict(method="raster_dimensions", shape_px=list(image.shape[:2])), missing, False
+        return dict(method="raster_dimensions", shape_px=list(image.shape[:2])), missing, False, {}
     if missing and modality == "particle_size" and representation == "instrument_data":
         image = gray_image(raw)
-        return dict(method="raster_dimensions", shape_px=list(image.shape)), missing, False
+        return dict(method="raster_dimensions", shape_px=list(image.shape)), missing, False, {}
     if missing and representation == "instrument_data":
-        return dict(method="acquisition_bytes_verified"), missing, False
-    return measures(acquisition, raw, settings), [], True
+        return dict(method="acquisition_bytes_verified"), missing, False, {}
+    if modality in ("hrtem", "stem"):
+        settings = {"peaks_per_roi": 1, **settings}
+    return measures(acquisition, raw, settings), [], True, settings
+
+
+def record_analysis_parameters(requested, effective, provenance, *, nominal=False):
+    applied = {key: effective[key] for key in requested if key in effective}
+    deferred = {key: "not_used_by_selected_analysis" for key in requested.keys() - effective.keys()}
+    approved_settings = {}
+    for key, value in requested.items():
+        origins = provenance["settings/" + key]
+        if any(source["verification"] == "operator_approved" for source in origins):
+            approved_settings[key] = value
+        status = "applied_nominal_only" if nominal and key == "calibration" else "applied" if key in applied else "not_applied"
+        for source in origins:
+            source["application"] = status
+    defaults = {key: effective[key] for key in effective.keys() - requested.keys()}
+    for key in defaults:
+        provenance["settings/" + key] = [dict(kind="analysis_default", verification="algorithm_defined", application="applied")]
+    return dict(requested=requested, approved=approved_settings, applied=applied, defaults=defaults, unapplied=deferred)
+
+
+def intake_model_requirements(modality, specimen, prototypes, constraints):
+    absent = [name for name in ("sample_id", "state", "formula") if name not in specimen]
+    if modality == "xrd":
+        return absent + ([] if prototypes else ["independent_ordered_site_prior"]) + (
+            [] if constraints else ["calibrated_diffraction_spacings"])
+    requirements = {
+        "hrtem": ("calibrated_fringe_spacings", "indexed_fringe_assignment", "independent_depth_constraints"),
+        "stem": ("calibrated_fringe_spacings", "indexed_fringe_assignment", "independent_depth_constraints"),
+        "stem_eds": ("registered_element_distribution", "phase_identity", "three_dimensional_interface_registration"),
+        "particle_size": ("calibrated_particle_distribution", "phase_identity", "internal_structure"),
+    }
+    observation, *structural = requirements.get(modality, ("supported_structural_observation", "atomic_site_evidence"))
+    return absent + ([] if constraints else [observation]) + structural
 
 
 def run_intake(path, output):
@@ -469,11 +525,13 @@ def run_intake(path, output):
     acquisition = {name: doc[name] for name in ("artifact", "modality", "representation")}
     error = None
     try:
-        values, missing, physical_units = intake_measurement(acquisition, raw, data["settings"])
+        values, missing, physical_units, effective = intake_measurement(acquisition, raw, data["settings"])
     except Blocked as exc:
-        values, missing, physical_units, error = {}, [], False, str(exc)
-    record = dict(acquisition=acquisition, settings=data["settings"], values=values, error=error,
-                  evidence_class="measurement" if physical_units else "preliminary_observation",
+        missing = sorted(set(MEASUREMENT_INPUTS.get(doc["modality"], ())) - data["settings"].keys())
+        values, physical_units, effective, error = {}, False, {}, str(exc)
+    accounting = record_analysis_parameters(data["settings"], effective, provenance, nominal="nominal_scale" in values)
+    record = dict(acquisition=acquisition, settings=effective, analysis_parameters=accounting, values=values, error=error,
+                  evidence_class="blocked" if error else "measurement" if physical_units else "preliminary_observation",
                   specimen_identity="unverified")
     record["sha256"] = sha256_json(record)
     constraints = {}
@@ -482,18 +540,20 @@ def run_intake(path, output):
             constraints[key] = dict(row, measurement="observed", measurement_sha256=record["sha256"],
                                     raw_source=artifact, evidence_class="measured_constraint",
                                     applicability="one acquisition; supplement metadata as declared")
-    absent = [name for name in ("sample_id", "state", "formula") if name not in data["specimen"]]
-    missing_model = [] if doc["modality"] != "xrd" else absent + (
-        [] if data["prototypes"] else ["independent_ordered_site_prior"])
+    missing_model = intake_model_requirements(doc["modality"], data["specimen"], data["prototypes"], constraints)
     out.mkdir()
     published = False
     try:
-        model = dict(outcome="abstained", reason="Available evidence does not support the current intake construction method")
+        model = dict(outcome="abstained", reason_code="measurement_blocked" if error else
+                     "missing_model_inputs" if doc["modality"] == "xrd" else "unsupported_single_acquisition_model",
+                     reason=error or "Available evidence does not support the current intake construction method")
         candidates = {}
         if doc["modality"] == "xrd" and constraints and not missing_model:
             model, candidates = initial_candidates(
                 out, dict(measurement="observed", sample_formula=data["specimen"]["formula"], prototypes=data["prototypes"]),
                 data["specimen"], {"observed": record}, constraints)
+            if model["outcome"] == "abstained":
+                model["reason_code"] = "insufficient_indexed_evidence"
         for row in candidates.values():
             row["qualification"].update(scientifically_qualified_for_dft=False, execution_authorization=[])
             row["parameter_provenance"] = dict(
@@ -502,7 +562,7 @@ def run_intake(path, output):
                 phase_and_fractional_sites=[source for item in row.get("parents", ())
                                             for source in provenance.get("prototypes/" + item["id"], ())])
         body = dict(schema="sbq123-characterization-intake-result/1", intake_sha256=sha256_bytes(manifest_raw),
-                    scope="exploratory_public_data" if "publication_identity" in data["specimen"] else "user_supplied_exploration",
+                    status="BLOCKED" if error else "OBSERVED", scope="exploratory_public_data" if "publication_identity" in data["specimen"] else "user_supplied_exploration",
                     identity_status="unverified", same_specimen="unknown", same_batch="unknown",
                     supplied_specimen=data["specimen"], measurement=record, constraints=constraints,
                     parameter_provenance=provenance, missing_for_measurement=missing, missing_for_model=missing_model,
@@ -535,10 +595,11 @@ def cli(args):
         if args.plan or args.compare_case or args.compare_plan:
             raise ValueError("Exploratory intake cannot be combined with a reviewed case or comparison")
         result = run_intake(args.intake, args.out)
-        print(json.dumps(dict(status="OBSERVED", result=str(args.out / "result.json"),
+        print(json.dumps(dict(status=result["status"], result=str(args.out / "result.json"),
+                              reason=result["measurement"]["error"],
                               missing=result["missing_for_measurement"] + result["missing_for_model"],
                               production_status=result["production_status"])))
-        return 0
+        return 2 if result["status"] == "BLOCKED" else 0
     if args.plan is None:
         raise ValueError("Reviewed case characterization requires --plan")
     if (args.compare_case is None) != (args.compare_plan is None):

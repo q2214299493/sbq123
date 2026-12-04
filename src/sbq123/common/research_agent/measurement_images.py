@@ -75,17 +75,22 @@ def calibration(settings, image):
     return settings
 
 
+FFT_CONTROLS = ("rois", "minimum_peak_to_median", "minimum_cycles", "peaks_per_roi")
+
+
 def lattice(raw, p, *, pixel_only=False):
     """Measure projected periods, retaining pixel units if no physical scale is available."""
     image = gray_image(raw)
     if pixel_only:
+        if p is not None and (not isinstance(p, dict) or p.keys() - set(FFT_CONTROLS)):
+            raise ValueError("Pixel preview accepts only FFT analysis controls")
         ny, nx = image.shape
         width, height = min(nx, 512), min(ny, 512)
         if min(width, height) < 16:
             raise Blocked("Image is too small for a projected-period FFT")
         x, y = (nx - width) // 2, (ny - height) // 2
         p = dict(calibration=None, rois=[[x, y, x+width, y+height]], d_range_nm=[3, 80],
-                 minimum_peak_to_median=20, minimum_cycles=5, peaks_per_roi=2)
+                 minimum_peak_to_median=20, minimum_cycles=5, peaks_per_roi=2) | (p or {})
     fields(p, "calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles",
            *(["peaks_per_roi"] if "peaks_per_roi" in p else []))
     maximum = p.get("peaks_per_roi", 1)
@@ -151,7 +156,9 @@ def lattice(raw, p, *, pixel_only=False):
                 exposed_facet_status="unresolved_without_indexing_zone_axis_and_surface_boundary",
                 scope="projected pixel periods and directions" if pixel_only else "projected fringe spacings and directions",
                 **({"preview_period_range_px": [low, high], "minimum_cycles": cycles,
-                    "minimum_peak_to_median": confidence} if pixel_only else {}))
+                    "minimum_peak_to_median": confidence,
+                    "settings": {**{key: p[key] for key in FFT_CONTROLS}, "period_range_px": [low, high]}}
+                   if pixel_only else {}))
 
 
 def independent_fft_maxima(power, band, fx, fy, strongest, nx, ny, maximum, noise_floor):

@@ -251,3 +251,30 @@ def test_mixed_phases_fit_disjoint_training_and_verify_disjoint_holdout(tmp_path
     assert result["prototypes"]["ge"]["phase_support"]["unique_holdout"] == ["xrd/7"]
     assert not result["phase_overlap"]
     assert len(result["prototypes"]["si"]["reflection_residual_d_A"]) == 3
+
+
+@pytest.mark.parametrize("step,width,secondary,expected",
+    [(.005,.010,True,True),(.008,.014,True,True),(.012,.021,True,True),
+     (.04,.012,True,False),(.005,.010,False,False)])
+def test_sharp_doublet_uses_joint_evidence_below_peak_search_distance(step,width,secondary,expected):
+    p = settings("cu_ka_doublet")
+    p.update(fit_half_window=8, separation_samples=30)
+    x = np.arange(20,23,step)
+    primary, repeat = [c["wavelength_A"] for c in p["radiation"]["components"]]
+    center = 21.23
+    second = np.rad2deg(2*np.arcsin(repeat/primary*np.sin(np.deg2rad(center/2))))
+    y = 23 + x + 1100*np.exp(-.5*((x-center)/width)**2)
+    if secondary:
+        y += 545*np.exp(-.5*((x-second)/width)**2)
+    y += np.random.default_rng(71).normal(0,.6,len(x))
+    buffer = io.StringIO()
+    np.savetxt(buffer,np.c_[x,y],delimiter=",",header="two_theta_deg,intensity",comments="")
+    raw = buffer.getvalue().encode()
+    if not expected:
+        with pytest.raises(Blocked,match="No quantitatively resolved"):
+            xrd(raw,"instrument_data",p)
+        return
+    row, = xrd(raw,"instrument_data",p)["peaks"]
+    assert row["two_theta_deg"]==pytest.approx(center,abs=.001)
+    assert row["components"][1]["fitted_two_theta_deg"]==pytest.approx(second,abs=.002)
+    assert row["fit_diagnostics"]["doublet_sse"] < row["fit_diagnostics"]["single_sse"]

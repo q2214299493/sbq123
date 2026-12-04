@@ -189,7 +189,9 @@ def fit_overlapping_doublet(x, y, seed, competitors, width, ratio):
         return np.rad2deg(2 * np.arcsin(np.clip(argument, -1, 1)))
 
     separation = secondary(origin)-origin
-    if not 1.5*dx <= separation <= 2.8*seed["width"] or secondary(origin) >= 179.:
+    # A configured peak-search separation can suppress the sharper secondary
+    # maximum. Test the raw profile instead of rejecting it by the seed width.
+    if separation < 1.5*dx or secondary(origin) >= 179.:
         raise Blocked("Cu Kalpha blend not identifiable at the sampled separation and width")
     span = max(width, int(np.ceil(4.0*seed["width"]/dx + separation/dx)))
     if span > 180 or index-span < 0 or index+span >= len(x) or any(
@@ -212,10 +214,10 @@ def fit_overlapping_doublet(x, y, seed, competitors, width, ratio):
     try:
         single, _ = curve_fit(line, t, values, p0=[baseline,0,amplitude,0,seed["width"]],
                               bounds=([-np.inf,-np.inf,0,-limit,.5*dx], [np.inf,np.inf,np.inf,limit,upper_sigma]),
-                              maxfev=3000)
-        params, covariance = curve_fit(blend, t, values, p0=[baseline,0,.7*amplitude,.35*amplitude,-separation/3,seed["width"]],
+                              maxfev=3000, x_scale="jac")
+        params, covariance = curve_fit(blend, t, values, p0=[baseline,0,.7*amplitude,.35*amplitude,0,seed["width"]],
                                        bounds=([-np.inf,-np.inf,0,0,-limit,.5*dx],
-                                               [np.inf,np.inf,np.inf,np.inf,limit,upper_sigma]), maxfev=3000)
+                                               [np.inf,np.inf,np.inf,np.inf,limit,upper_sigma]), maxfev=3000, x_scale="jac")
     except (RuntimeError, ValueError) as exc:
         raise Blocked("Constrained Cu Kalpha blend fit is unresolved") from exc
     errors = np.sqrt(np.maximum(0, np.diag(covariance)))
@@ -224,7 +226,7 @@ def fit_overlapping_doublet(x, y, seed, competitors, width, ratio):
     # Require both components and a primary center to be individually supported, with
     # strong improvement over one peak at the same sampling. No prescribed intensity ratio.
     gain_needed = max(amplitude**2 * 1e-10 * len(t), 9*blend_sse/(len(t)-6))
-    if (not np.isfinite(errors).all() or errors[4] >= separation/3
+    if (not np.isfinite(errors).all() or errors[4] >= separation/3 or params[5] < .65*dx
             or min(params[2:4]) <= max(.025*amplitude,3*max(errors[2:4]))
             or single_sse-blend_sse <= gain_needed):
         raise Blocked("Cu Kalpha components are not distinguishable from one peak")
@@ -268,7 +270,7 @@ def fitted_angle_profile(raw, representation, p, *, angular_only):
     if (not 9 <= len(x) <= 250_000 or not np.isfinite(x).all() or not np.isfinite(y).all()
             or np.any(np.diff(x) <= 0) or x[0] <= 0 or x[-1] >= 180):
         raise ValueError("Expected ordered finite XRD samples strictly between 0 and 180 degrees")
-    if angular_only:
+    if angular_only and "min_prominence" not in p:
         p["min_prominence"] = max(float(np.ptp(y)) * .02, np.finfo(float).tiny)
     window, separation, maximum = p["fit_half_window"], p["separation_samples"], p["max_peaks"]
     if (type(window) is not int or not 4 <= window <= 60 or type(separation) is not int or separation < 2 * window
@@ -287,11 +289,19 @@ def fitted_angle_profile(raw, representation, p, *, angular_only):
     return x, y, calibration, resolved, unresolved
 
 
+XRD_CONTROLS = ("min_prominence", "separation_samples", "fit_half_window", "max_peaks")
+
+
 def xrd(raw, representation, p, *, angular_only=False):
     if angular_only:
-        if representation != "instrument_data":
-            raise ValueError("Angular preview requires an explicit instrument angle axis")
-        p = dict(curve=None, fit_half_window=5, separation_samples=10, max_peaks=40)
+        if p is not None and (not isinstance(p, dict) or p.keys() - {*XRD_CONTROLS, "curve"}):
+            raise ValueError("Angular preview accepts only XRD analysis controls and a calibrated angle axis")
+        p = dict(curve=None, fit_half_window=5, max_peaks=40) | (p or {})
+        if "separation_samples" not in p:
+            window = p["fit_half_window"]
+            if type(window) is not int:
+                raise ValueError("XRD fit_half_window must be an integer")
+            p["separation_samples"] = 2 * window
         radiation = instrument = None
     else:
         optional = [key for key in ("radiation", "instrument") if isinstance(p, dict) and key in p]

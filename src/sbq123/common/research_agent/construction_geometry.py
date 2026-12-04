@@ -44,7 +44,11 @@ def expand_ordered_crystal(formula, group, setting, cellpar, sites):
         if not isinstance(xyz, list) or len(xyz) != 3:
             raise ValueError("Expected a fractional site triple")
         symbols.append(symbol)
-        positions.append([number(x, -1e-30, 1) for x in xyz])
+        if any(type(x) not in (int, float) or not -np.inf < x < np.inf for x in xyz):
+            raise ValueError("Expected finite fractional crystal coordinates")
+        # This routine expands a fully periodic bulk. Surface vacuum and
+        # non-periodic coordinates from other construction routes are untouched.
+        positions.append([x % 1 % 1 for x in xyz])
     atoms = crystal(symbols, positions, spacegroup=space_group, cell=cell, onduplicates="error")
     if Formula(atoms.get_chemical_formula()).reduce()[0].count() != Formula(string(formula)).reduce()[0].count():
         raise Blocked("Expanded crystal disagrees with the declared composition")

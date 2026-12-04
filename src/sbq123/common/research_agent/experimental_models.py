@@ -51,7 +51,7 @@ def check_spacing(constraint, bulk, check):
                            number(check["model_sigma"], -1e-30, 50))
 
 
-def projected_orientation(pair, bulk, checks, constraints):
+def projected_orientation(pair, bulk, checks, constraints, assessed):
     from math import gcd
 
     by_key = {row["constraint"]: row for row in checks}
@@ -64,6 +64,10 @@ def projected_orientation(pair, bulk, checks, constraints):
                           for key in ("acquisition", "raw_source", "roi", "calibration")))
     if not same_field or bulk is None:
         raise Blocked("Orientation requires two indexed fringes from the same calibrated image and ROI")
+    spacing = {key: assessed[key]["status"] for key in pair}
+    if any(status != "consistent" for status in spacing.values()):
+        return dict(status="unresolved", reason_code="indexed_spacing_not_consistent",
+                    input_constraints=pair, spacing_status=spacing, zone_axis_hypothesis=None)
     a, b = [number(row["normal_deg"], -1e-30, 180) for row in rows]
     measured = abs((a-b+90) % 180 - 90)
     # Same raster: unknown covariance. Sum the marginal errors as an upper bound.
@@ -361,7 +365,7 @@ def model(out, root, proposal, references, constraints):
                              measurement_sha256=evidence["measurement_sha256"], source=evidence["raw_source"])
     if "orientation_pair" in proposal:
         pair = proposal["orientation_pair"]
-        orientation = projected_orientation(pair, bulk, proposal["checks"], constraints)
+        orientation = projected_orientation(pair, bulk, proposal["checks"], constraints, assessed)
         assessed[pair[0]]["projected_orientation"] = orientation
         if orientation["status"] == "inconsistent":
             assessed[pair[0]]["status"] = "inconsistent"
