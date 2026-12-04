@@ -224,7 +224,7 @@ def read_plan(case_path, plan_path):
     return case, plan_path, raw, plan
 
 
-def comparisons(left, left_constraints, right=None, right_constraints=None, *, shared_inventory):
+def comparisons(left, left_constraints, right=None, right_constraints=None, *, shared_inventory, exploratory=False):
     pairs = (combinations(left.items(), 2) if right is None else product(left.items(), right.items()))
     by_left = {key: [] for key in left}
     by_right = by_left if right is None else {key: [] for key in right}
@@ -235,7 +235,7 @@ def comparisons(left, left_constraints, right=None, right_constraints=None, *, s
                  left_acquisition=a["acquisition"]["id"], right_acquisition=b["acquisition"]["id"],
                  left_sha256=a["acquisition"]["artifact"]["sha256"], right_sha256=b["acquisition"]["artifact"]["sha256"],
                  **assess_relationship(a["acquisition"], b["acquisition"], by_left[key_a], by_right[key_b],
-                                       shared_inventory=shared_inventory))
+                                       shared_inventory=shared_inventory, exploratory=exploratory))
             for (key_a, a), (key_b, b) in pairs]
 
 
@@ -770,11 +770,9 @@ def collect_multimodal(root, entries, binding):
                 if "formula" in d["specimen"]}
     if formulas and any(value != next(iter(formulas.values())) for value in formulas.values()):
         conflicts.append(dict(field="formula", reason="Declared compositions disagree", acquisitions=formulas))
-    relationships = comparisons(observed, all_constraints, shared_inventory=bool(binding))
-    if not binding:
-        for relation in relationships:
-            if relation["outcome"] == "COMPATIBLE":
-                relation.update(outcome="UNCERTAIN", recommended_next_action="Document the acquisition-level specimen linkage")
+    linked_inventory = bool(binding) and not conflicts and all(
+        row["acquisition"]["artifact_verified"] for row in records.values())
+    relationships = comparisons(observed, all_constraints, shared_inventory=linked_inventory, exploratory=True)
     conflict = bool(conflicts) or any(row["outcome"] == "CONFLICTED" for row in relationships)
     linked = bool(binding) and not conflict and all(row["outcome"] == "COMPATIBLE" for row in relationships)
     return leads, records, inputs, all_constraints, relationships, conflicts, conflict, linked
@@ -798,8 +796,10 @@ def joint_intake_candidates(request, out, leads, records, inputs, all_constraint
     missing = intake_model_requirements("xrd", data["specimen"], data["prototypes"], primary)
     questions = recovery_questions("xrd", inputs[key]["missing_for_measurement"], missing)
     if not missing:
-        initial, candidates = initial_candidates(out, dict(request, sample_formula=data["specimen"]["formula"],
-            prototypes=data["prototypes"], holdout_peaks=item.get("holdout_peaks", [])),
+        initial, candidates = initial_candidates(out, dict(
+            request, sample_formula=data["specimen"]["formula"], prototypes=data["prototypes"],
+            holdout_peaks=item.get("holdout_peaks", []),
+            intensity_evidence=request.get("intensity_evidence", item.get("intensity_evidence"))),
             data["specimen"], records, all_constraints)
         for candidate in candidates.values():
             candidate["qualification"].update(scientifically_qualified_for_dft=False, execution_authorization=[])
@@ -977,14 +977,24 @@ def multimodal_intake(root, out, doc, intake_sha, recovery):
             "Same-specimen linkage unresolved" if not linked else
             "Spatial registration is unresolved" if pending else None
         )
-        initial = dict(outcome="abstained", reason=reason or "No requested XRD-anchored construction")
+        initial = dict(outcome="abstained", reason=reason or "No XRD acquisition for structure construction")
         if not linked:
             missing = ["same_specimen_and_treatment_linkage"]
             questions = [dict(fields=missing, reason=reason, question="Can you provide acquisition identifiers and a traceable record that links them to one specimen and treatment?")]
         request = doc.get("initial_hypotheses")
-        if request is not None and linked and not blocked and not pending:
-            initial, candidates, recovered, missing, questions = joint_intake_candidates(
-                request,out,leads,records,inputs,screening,binding,recovery)
+        if linked and not blocked and not pending:
+            if request is None:
+                diffraction = [key for key, record in records.items() if record["acquisition"]["modality"] == "xrd"]
+                if len(diffraction) == 1:
+                    request = dict(measurement=diffraction[0])
+                elif diffraction:
+                    missing = ["primary_diffraction_acquisition"]
+                    initial["reason"] = "Several XRD acquisitions are available without a selected primary measurement"
+                    questions = [dict(fields=missing, reason=initial["reason"], acquisition_ids=diffraction,
+                                      question="Which diffraction acquisition should anchor the structure inference?")]
+            if request is not None:
+                initial, candidates, recovered, missing, questions = joint_intake_candidates(
+                    request,out,leads,records,inputs,screening,binding,recovery)
         if linked and pending and not blocked:
             missing = ["verified_spatial_transform_and_calibration"]
             questions = [dict(fields=missing, reason=reason, question="Provide the approved native image pair, corresponding landmarks and calibrated pixel scales.")]

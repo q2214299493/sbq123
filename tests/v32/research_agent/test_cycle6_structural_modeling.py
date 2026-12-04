@@ -121,22 +121,31 @@ def acquisition(root,key,modality,representation,raw,settings,**specimen):
     metadata=put(root,key+"-meta.json",dict(artifact_sha256=source["sha256"],settings=settings,specimen=specimen))
     supplements=[dict(kind="user_provided",artifact=metadata)]
     if modality=="xrd":
-        ref=put(root,"prototype.json",dict(artifact_sha256=source["sha256"],prototypes=dict(fcc=cubic_prior())))
+        ref=put(root,key+"-prototype.json",dict(artifact_sha256=source["sha256"],prototypes=dict(fcc=cubic_prior())))
         supplements.append(dict(kind="original_literature",artifact=ref))
     manifest=put(root,key+".json",dict(schema="sbq123-characterization-intake/1",modality=modality,
                                         representation=representation,artifact=source,supplements=supplements))
     return manifest, source
 
 
-@pytest.mark.parametrize("condition",["unbound","linked","conflicted"])
+@pytest.mark.parametrize("condition",["unbound","linked","conflicted","automatic","ambiguous","intensity",
+                                       "same_publication_only"])
 def test_multimodal_scopes_links_and_calibration(tmp_path,condition):
     root=tmp_path/"inputs"
     root.mkdir()
     specimen=dict(sample_id="control",state="as-prepared",formula="Ni")
+    if condition == "same_publication_only":
+        specimen.update(batch_id="publication-batch-label",
+                        publication_identity=dict(doi="10.1000/fixture",sample_label="sample series"))
     ds=3.52/np.sqrt([3,4,8,11,12])
     xrd,xraw=acquisition(root,"x","xrd","reviewed_measurement",dict(method="control", locator="control",
         uncertainty_scope="fixture",peaks=[dict(d_A=v,uncertainty_d_A=.001,reflection_family=f"f{i}") for i,v in enumerate(ds)]),
         {},**specimen)
+    if condition == "intensity":
+        manifest = json.loads((root/xrd["file"]).read_bytes())
+        manifest["intensity_evidence"] = dict(
+            domain="unknown_texture", measurement_sha256="a"*64, source={}, lines={}, max_reduced_chi2=1)
+        xrd = put(root,"with-profile.json",manifest)
     y,x=np.indices((128,128))
     image=Image.fromarray(np.uint8(128+100*np.cos(2*np.pi*x/16)))
     b=BytesIO()
@@ -147,10 +156,20 @@ def test_multimodal_scopes_links_and_calibration(tmp_path,condition):
                         **(specimen|{"state":"reduced"} if condition=="conflicted" else specimen))
     request=dict(schema="sbq123-characterization-intake/2",acquisitions=dict(x=xrd,h=im),
                  initial_hypotheses=dict(measurement="x",fringe_bindings={"fcc":[dict(constraint="h/0",hkl=[1,1,1],model_sigma=.001)]}))
-    if condition!="unbound":
+    hashes = dict(x=xraw["sha256"], h=imraw["sha256"])
+    if condition in ("automatic", "ambiguous", "intensity"):
+        del request["initial_hypotheses"]
+    if condition == "ambiguous":
+        xrd_other, raw_other = acquisition(root, "other", "xrd", "reviewed_measurement",
+            dict(method="control", locator="second independent acquisition", uncertainty_scope="fixture",
+                 peaks=[dict(d_A=v, uncertainty_d_A=.001, reflection_family=f"f{i}") for i,v in enumerate(ds)]),
+            {}, **specimen)
+        request["acquisitions"]["other"] = xrd_other
+        hashes["other"] = raw_other["sha256"]
+    if condition not in ("unbound","same_publication_only"):
         request["specimen_binding"]=put(root,"link.json",dict(specimen=dict(sample_id="control",state="as-prepared",
             treatments=[],precursors=["reference material"]),source_locator="control specimen journal",
-            acquisition_sha256=dict(x=xraw["sha256"],h=imraw["sha256"])))
+            acquisition_sha256=hashes))
     manifest=put(root,"intake.json",request)
     result=characterization.run_intake(root/manifest["file"],tmp_path/"out")
     assert result["measurements"]["h"]["acquisition"]["artifact"]["sha256"]==imraw["sha256"]
@@ -159,6 +178,26 @@ def test_multimodal_scopes_links_and_calibration(tmp_path,condition):
         assert result["candidates"]["bulk_fcc"]["geometry"]
         assert result["candidates"]["bulk_fcc"]["constraints"]["h/0"]["status"]=="consistent"
         assert result["identity_status"]=="declared_unverified"
+    elif condition == "automatic":
+        candidate = result["candidates"]["bulk_fcc"]
+        assert candidate["geometry"]["formats"]["cif"]
+        assert result["initial_hypotheses"]["measurement"] == "x"
+        assert "h/0" not in candidate["constraints"]
+        assert not candidate["qualification"]["scientifically_qualified_for_dft"]
+    elif condition == "ambiguous":
+        assert not result["candidates"]
+        assert result["missing_for_model"] == ["primary_diffraction_acquisition"]
+    elif condition == "intensity":
+        screen = result["initial_hypotheses"]["prototypes"]["fcc"]["intensity_screen"]
+        assert screen["outcome"] == "abstained"
+        assert "integrated random-powder" in screen["reason"]
+    elif condition == "same_publication_only":
+        relation, = result["evidence_relationships"]
+        assert relation["outcome"] == "UNCERTAIN"
+        assert relation["claims"]["same_source"] == "same"
+        assert relation["claims"]["same_specimen"] == relation["claims"]["same_batch"] == "unknown"
+        assert {"same_specimen", "same_batch"} <= set(relation["missing_information"])
+        assert not result["candidates"] and not result["pooled_constraints"]
     else:
         assert not result["candidates"] and not result["pooled_constraints"]
         assert (result["status"]=="BLOCKED")== (condition=="conflicted")

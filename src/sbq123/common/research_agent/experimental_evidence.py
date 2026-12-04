@@ -143,7 +143,7 @@ def relation(left, right):
     return "same" if left == right else "distinct"
 
 
-def assess_relationship(left, right, left_constraints, right_constraints, *, shared_inventory):
+def assess_relationship(left, right, left_constraints, right_constraints, *, shared_inventory, exploratory=False):
     """Compare independently admitted acquisitions. Measurements never establish identity."""
     a, b = left["specimen"], right["specimen"]
     ap, bp = (s.get("publication_identity", {}) for s in (a, b))
@@ -157,13 +157,14 @@ def assess_relationship(left, right, left_constraints, right_constraints, *, sha
     elif origins[0] == origins[1] and origins[0].startswith("https://"):
         source = "same"
     same_bytes = left["artifact"]["sha256"] == right["artifact"]["sha256"]
-    if publication_source == "same":
+    if publication_source == "same" and (shared_inventory or not exploratory):
         specimen = relation(ap["sample_label"], bp["sample_label"])
     elif shared_inventory:
         specimen = relation(a["sample_id"], b["sample_id"])
     else:
         specimen = "unknown"
-    batch = relation(a.get("batch_id"), b.get("batch_id")) if shared_inventory or publication_source == "same" else "unknown"
+    batch = (relation(a.get("batch_id"), b.get("batch_id"))
+             if shared_inventory or (publication_source == "same" and not exploratory) else "unknown")
     treatment = relation(*[(item["state"], item["treatments"]) if item["state"] is not None else None
                            for item in (a, b)])
     precursors = relation(a["precursors"], b["precursors"])
@@ -172,9 +173,12 @@ def assess_relationship(left, right, left_constraints, right_constraints, *, sha
     material = relation(ca.get("material"), cb.get("material")) if scope else "unknown"
     claims = dict(same_source=source, same_specimen=specimen, same_batch=batch,
                   same_treatment=treatment, same_material=material, same_precursors=precursors)
-    supported = [dict(claim=key, basis="reviewed acquisition provenance")
+    basis = "reviewed acquisition provenance"
+    if exploratory:
+        basis = "declared hash-bound specimen linkage" if shared_inventory else "declared exploratory metadata"
+    supported = [dict(claim=key, basis=basis)
                  for key, value in claims.items() if value == "same"]
-    conflicts = [dict(claim=key, basis="reviewed acquisition provenance")
+    conflicts = [dict(claim=key, basis=basis)
                  for key in ("same_specimen", "same_batch", "same_treatment", "same_precursors", "same_material")
                  if claims[key] == "distinct"]
     if same_bytes:
