@@ -106,6 +106,53 @@ def test_distinct_terminations_and_unsupported_second_gap(crystal):
         slab_from_bulk(crystal[:1],[0,0,1],1)
 
 
+@pytest.mark.parametrize("count",[257,384,385])
+def test_constructed_geometry_budget_through_parsing_mapping_and_assessment(tmp_path,count):
+    from sbq123.common.research_agent.configuration_geometry import measure,structure
+    from sbq123.common.research_agent.experimental_models import export,validate_geometry
+
+    lattice = Atoms("Fe"*count,positions=np.array(list(np.ndindex(8,8,7)))[:count]*2.5,
+                    cell=[20,20,31],pbc=[True,True,False])
+    raw = poscar(lattice)
+    if count > 384:
+        with pytest.raises(ValueError,match="384"):
+            structure(raw,"vasp",[True,True,False])
+        with pytest.raises(Blocked):
+            validate_geometry(lattice)
+        return
+    if count == 384:
+        from ase.build import bulk
+        parent = bulk("Fe","bcc",a=2.86,cubic=True).repeat((4,4,4))
+        slab = construct(poscar(parent),"vasp",None,["Fe","Fe"],[0,0,1],0,tmp_path)
+        assert slab["structural_validation"]["atom_count"]==count
+        raw = (tmp_path/slab["path"]).read_bytes()
+    candidate = structure(raw,"vasp",[True,True,False])
+    validate_geometry(candidate)
+    model = export(tmp_path,"bounded",candidate,raw,[],dict(kind="reference"))
+    assert model["atom_count"]==count
+    reloaded = structure((tmp_path/model["path"]).read_bytes(),"vasp",[True,True,False])
+    c.activate_construction_runtime()
+    metrics = measure(reloaded,dict(support=[1,2],adsorbate=[],representation="computed",minimum_separation_A=.5,
+                                    reference_map=list(range(1,count+1))),candidate)
+    assert not metrics["overlaps"]
+    assert metrics["reference_mapping"]["max_displacement_A"]==pytest.approx(0,abs=1e-7)
+
+
+def test_same_outer_composition_does_not_prove_equivalent_or_nonpolar_faces():
+    from sbq123.common.research_agent.construction_geometry import surface_faces,verify_surface_faces
+
+    atoms = Atoms("CCCCFe",positions=[[0,0,0],[2,0,0],[0,0,3],[3,0,3],[0,1,1]],cell=[8,8,19],pbc=[True,True,False])
+    row = surface_faces(atoms)
+    assert row["bottom_outer_plane"]==row["top_outer_plane"]=={"C":2}
+    assert not row["exchange_operations"] and row["face_equivalence"]=="distinct_element_depth_profiles"
+    with pytest.raises(Blocked,match="face_equivalence"):
+        verify_surface_faces(atoms,dict(row,face_equivalence="equivalent_by_tested_operation"))
+    assert row["electrostatic_polarity"].startswith("unresolved")
+    atoms.positions[3,0] = 2
+    atoms.positions[4,2] = 1.5
+    assert "horizontal_reflection" in surface_faces(atoms)["exchange_operations"]
+
+
 @pytest.mark.parametrize("mode", ["supported", "different_plane", "unread", "nonprimitive", "changed_bytes"])
 def test_source_bound_high_index_slab_maps_atoms_to_parent(crystal, tmp_path, mode):
     parent = poscar(crystal)

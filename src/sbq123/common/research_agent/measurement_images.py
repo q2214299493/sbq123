@@ -76,7 +76,11 @@ def calibration(settings, image):
 
 
 def lattice(raw, p):
-    fields(p, "calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles")
+    fields(p, "calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles",
+           *(["peaks_per_roi"] if "peaks_per_roi" in p else []))
+    maximum = p.get("peaks_per_roi", 1)
+    if type(maximum) is not int or not 1 <= maximum <= 4:
+        raise ValueError("Specify 1–4 projected maxima per ROI")
     image = gray_image(raw)
     scale = calibration(p["calibration"], image)
     factor = scale["nm_per_px"]
@@ -118,17 +122,45 @@ def lattice(raw, p):
         if ratio is None or ratio < confidence:
             rows.append(dict(roi=box, status="unresolved", reason="Insufficient FFT peak-to-background ratio"))
             continue
-        spacing = factor / k[m]
-        uncertainty = spacing * np.hypot(scale["uncertainty_nm_per_px"] / factor, .5 / (min(nx, ny) * k[m]))
-        # Propagate independent half-bin resolutions of the native x/y FFT, not the padded grid.
-        angular = np.rad2deg(np.hypot(fy[m] * (.5 / nx), fx[m] * (.5 / ny)) / k[m]**2)
-        rows.append(dict(roi=box, status="measured", d_A=float(10 * spacing), uncertainty_d_A=float(10 * uncertainty),
-                         projected_normal_deg=float(np.rad2deg(np.arctan2(fy[m], fx[m])) % 180),
-                         uncertainty_projected_normal_deg=float(angular),
-                         peak_to_median=ratio, frequency_cycles_per_px=float(k[m])))
+        selected = [m] if maximum == 1 else independent_fft_maxima(power, band, fx, fy, m, nx, ny,
+                                                                  maximum, median*confidence)
+        for peak in selected:
+            spacing = factor / k[peak]
+            uncertainty = spacing * np.hypot(scale["uncertainty_nm_per_px"] / factor, .5 / (min(nx, ny) * k[peak]))
+            # Propagate native half-bin resolutions along both image axes.
+            angular = np.rad2deg(np.hypot(fy[peak] * (.5 / nx), fx[peak] * (.5 / ny)) / k[peak]**2)
+            rows.append(dict(roi=box, status="measured", d_A=float(10 * spacing), uncertainty_d_A=float(10 * uncertainty),
+                             projected_normal_deg=float(np.rad2deg(np.arctan2(fy[peak], fx[peak])) % 180),
+                             uncertainty_projected_normal_deg=float(angular),
+                             peak_to_median=float(power[peak] / median), frequency_cycles_per_px=float(k[peak])))
+        if maximum > 1 and len(selected) < maximum:
+            rows.append(dict(roi=box, status="unresolved", reason="No further independent FFT maxima above the resolution and power limits"))
     return dict(method="windowed_fft_isotropic_pixels", calibration=scale, fringes=rows,
                 exposed_facet_status="unresolved_without_indexing_zone_axis_and_surface_boundary",
                 scope="projected fringe spacings and directions")
+
+
+def independent_fft_maxima(power, band, fx, fy, strongest, nx, ny, maximum, noise_floor):
+    from scipy.ndimage import maximum_filter
+
+    # A separable Hann window has far weaker sidelobes. The relative threshold also bounds
+    # the interpretation of the faint residual from a non-periodic feature or strong fringe.
+    floor = max(noise_floor, .08 * power[strongest])
+    footprint = np.ones((3,3), dtype=bool)
+    footprint[1,1] = False
+    eligible = band & (power >= floor) & (power > maximum_filter(power, footprint=footprint, mode="wrap"))
+    candidates = sorted(zip(*np.nonzero(eligible)), key=lambda ij: (-power[ij], ij))
+    selected = []
+    vectors = []
+    for index in candidates:
+        vector = np.array([nx*fx[index], ny*fy[index]])
+        if any(min(np.linalg.norm(vector-ref), np.linalg.norm(vector+ref)) <= 2 for ref in vectors):
+            continue
+        selected.append(index)
+        vectors.append(vector)
+        if len(selected) == maximum:
+            break
+    return selected
 
 
 def count_maps(raw):

@@ -73,6 +73,33 @@ def test_doublet_produces_one_family_and_never_fits_the_upper_peak_as_primary(tm
         xrd(profile(cells,1.540591),"instrument_data",p)
 
 
+@pytest.mark.parametrize("step,second,accepted", [(.005,True,True),(.04,True,False),(.005,False,False)])
+def test_overlapping_low_angle_doublet_requires_supported_components(step, second, accepted):
+    p = settings("cu_ka_doublet")
+    p.update(fit_half_window=20 if step < .01 else 5,separation_samples=42 if step < .01 else 12)
+    x = np.arange(18.,24.,step)
+    w, w2 = (component["wavelength_A"] for component in p["radiation"]["components"])
+    center = 21.23
+    expected = w/(2*np.sin(np.deg2rad(center/2)))
+    upper = np.rad2deg(2*np.arcsin(w2/(2*expected)))
+    y = 53 + 2*x + 1100*np.exp(-.5*((x-center)/.056)**2)
+    if second:
+        y += 545*np.exp(-.5*((x-upper)/.056)**2)
+    y += np.random.default_rng(913).normal(0,.8,len(x))
+    source = io.StringIO()
+    np.savetxt(source,np.c_[x,y],delimiter=",",header="two_theta_deg,intensity",comments="")
+    raw = source.getvalue().encode()
+    if not accepted:
+        with pytest.raises(Blocked,match="No quantitatively resolved"):
+            xrd(raw,"instrument_data",p)
+        return
+    row, = xrd(raw,"instrument_data",p)["peaks"]
+    assert row["d_A"] == pytest.approx(expected, abs=.0004)
+    assert row["components"][1]["fitted_two_theta_deg"] == pytest.approx(upper,abs=.003)
+    assert row["fit_diagnostics"]["doublet_sse"] < row["fit_diagnostics"]["single_sse"]
+    assert measurement_covariance(list(constraints_for("x","xrd",dict(peaks=[row])).values()))[1]
+
+
 def test_single_wavelength_preserves_corrected_angles_and_propagates_shared_error(tmp_path):
     a=5.4301
     p=settings("single")

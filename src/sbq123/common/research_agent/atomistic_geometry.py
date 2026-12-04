@@ -5,7 +5,12 @@ from pathlib import Path
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes
 from .atomistic_contract import source_bytes
-from .contracts import Blocked, decode, identifier
+from .contracts import Blocked, MAX_STRUCTURE_ATOMS, decode, identifier
+
+
+def bounded_geometry(path, read_structure):
+    if len(read_structure(path)) > MAX_STRUCTURE_ATOMS:
+        raise Blocked("Atomistic geometry exceeds the shared coordinate budget")
 
 
 def generate(manifest, output):
@@ -54,8 +59,7 @@ def generate_from_sources(root, sources, recipe, output):
             raise Blocked("Candidate calculation identity mismatch")
         receipts[mid] = {"registry_id": ref["registry_id"], "receipt_sha256": ref["sha256"]}
     slab = root / sources[recipe["slab"]]["path"]
-    if len(require_ase_structure(slab)) > 256:
-        raise Blocked("Assigned slab exceeds the bounded geometry capability")
+    bounded_geometry(slab, require_ase_structure)
     config = {k: resource_path(f"configs/adsmind_lite/{k}.yaml")
               for k in ("surfaces", "site_rules", "adsorbate_rules", "analysis_rules")}
     explicit = root / sources[recipe["sites"]]["path"] if "sites" in recipe else None
@@ -80,6 +84,7 @@ def generate_from_sources(root, sources, recipe, output):
         path = Path(candidate["initial_structure"]).resolve(strict=True)
         if not path.is_relative_to(output.resolve()):
             raise ValueError("Unexpected candidate output")
+        bounded_geometry(path, require_ase_structure)
         mid = candidate["motif_id"]
         candidates[candidate["candidate_id"]] = dict(path=path.relative_to(output.parent).as_posix(),
             sha256=sha256_bytes(path.read_bytes()), site=candidate["planned_site_class"], motif=mid, adsorbate=species,

@@ -712,6 +712,39 @@ def test_hrtem_periodic_fringe_carries_native_angular_resolution():
     assert constraints_for("fft", "hrtem", result)["fft/0"]["uncertainty_normal_deg"] == measured
 
 
+@pytest.mark.parametrize("kind", ["crossed", "step", "noise"])
+def test_same_band_equal_spacing_crossed_fringe_and_orientation(tmp_path, monkeypatch, kind):
+    y,x = np.mgrid[:160,:160]
+    a = 3.52
+    d = a/np.sqrt(3)
+    phi = np.arccos(1/3)
+    if kind == "crossed":
+        values = 125+55*np.cos(2*np.pi*x*.25/d)+48*np.cos(2*np.pi*(x*np.cos(phi)+y*np.sin(phi))*.25/d)
+    elif kind == "step":
+        values = np.where(.7*x+.3*y < 74,25,230)
+    else:
+        values = np.random.default_rng(701).normal(125,15,(160,160))
+    source = png(np.clip(values,0,255).astype(np.uint8))
+    settings = dict(FRINGE_SETTINGS,rois=[[0,0,160,160]],d_range_nm=[.178,.232],peaks_per_roi=2)
+    if kind != "crossed":
+        from sbq123.common.research_agent.measurement_images import lattice
+        assert all(row["status"] == "unresolved" for row in lattice(source,settings)["fringes"])
+        return
+    control,_ = profile(bulk("Ni","fcc",a=a,cubic=True).cell,[[1,1,1],[2,0,0],[2,2,0]])
+    inputs,plan = make_case(tmp_path,monkeypatch,dict(xrd=control,fft=("hrtem","instrument_data",source,settings)))
+    pair = ["fft/0","fft/1"]
+    hkl = [[1,-1,1],[1,-1,-1]]
+    plan["initial_hypotheses"] = dict(measurement="xrd",sample_formula="Ni",prototypes=dict(fcc=cubic_prior()),
+        fringe_bindings=dict(fcc=[dict(constraint=k,hkl=h,model_sigma=0) for k,h in zip(pair,hkl,strict=True)]),
+        orientation_pairs=dict(fcc=pair))
+    result = execute(tmp_path,inputs,plan)
+    row = result["candidates"]["bulk_fcc"]
+    assert row["qualification"]["outcome"]=="consistent_hypothesis"
+    orientation = row["constraints"][pair[0]]["projected_orientation"]
+    assert orientation["zone_axis_hypothesis"]==[1,1,0]
+    assert orientation["measured"]==pytest.approx(np.rad2deg(phi),abs=1.5)
+
+
 def test_facet_combines_independent_edge_and_fft_uncertainties():
     from sbq123.common.research_agent.experimental_models import facet_result
 

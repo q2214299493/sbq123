@@ -3,7 +3,7 @@ from io import StringIO
 from shutil import rmtree
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json
-from .contracts import Blocked, decode, fields, identifier, string
+from .contracts import Blocked, MAX_STRUCTURE_ATOMS, decode, fields, identifier, string
 
 
 def expand_ordered_crystal(formula, group, setting, cellpar, sites):
@@ -111,8 +111,8 @@ def slab_from_bulk(bulk, miller, cut, *, layers=None):
     from ase.build import surface
     parameters(miller, cut, layers=layers)
     repeats = 3 if layers is None else layers
-    if len(bulk) * repeats > 384:
-        raise Blocked("Slab exceeds the bounded 384 atom construction budget")
+    if len(bulk) * repeats > MAX_STRUCTURE_ATOMS:
+        raise Blocked(f"Slab exceeds the bounded {MAX_STRUCTURE_ATOMS} atom construction budget")
     normal = np.array(miller) @ bulk.cell.reciprocal()
     d = 1 / np.linalg.norm(normal)
     normal = normal * d
@@ -138,6 +138,8 @@ def slab_from_bulk(bulk, miller, cut, *, layers=None):
 def inspect_geometry(atoms, pair):
     import numpy as np
     from ase.neighborlist import natural_cutoffs, neighbor_list
+    if not 2 <= len(atoms) <= MAX_STRUCTURE_ATOMS:
+        raise Blocked("Slab outside the bounded geometry atom budget")
     if not np.isfinite(atoms.positions).all() or not np.isclose(
             atoms.cell[2, 2] - np.ptp(atoms.positions[:, 2]), 16.):
         raise Blocked("Nonfinite coordinates or incorrect vacuum")
@@ -153,7 +155,62 @@ def inspect_geometry(atoms, pair):
     return dict(composition=atoms.get_chemical_formula(), atom_count=len(atoms), cell_A=atoms.cell.tolist(),
                 pbc=atoms.pbc.tolist(), exposed_pair=pair, contact_count=len(pairs), contacts=pairs[:16],
                 contact_definition="1.2 times summed ASE covalent radii, both atoms within outermost 2.5 angstrom",
-                overlap_check="pass", geometry="unrelaxed", scientific_qualification="unresolved")
+                surface_faces=surface_faces(atoms), overlap_check="pass", geometry="unrelaxed",
+                scientific_qualification="unresolved")
+
+
+def surface_faces(atoms):
+    """Measure plane composition and test two global operations exchanging the faces."""
+    import numpy as np
+    from collections import Counter
+    from scipy.spatial import cKDTree
+
+    tolerance = 1e-5
+    z = atoms.positions[:, 2]
+    bottom = np.flatnonzero(z - z.min() <= tolerance)
+    top = np.flatnonzero(z.max() - z <= tolerance)
+    symbols = np.asarray(atoms.get_chemical_symbols())
+    compositions = [dict(Counter(symbols[indices].tolist())) for indices in (bottom, top)]
+    aligned = np.column_stack((atoms.get_scaled_positions(wrap=False)[:, :2] % 1, z-z.min()))
+    depth_difference = {s: float(np.max(np.abs(np.sort(z[symbols == s]-z.min())-
+                                              np.sort(z.max()-z[symbols == s])))) for s in sorted(set(symbols))}
+    unequal_depths = max(depth_difference.values()) > tolerance
+    trees = {s: cKDTree(aligned[symbols == s], boxsize=[1., 1., 0.]) for s in set(symbols)}
+    scale = max(np.linalg.norm(v) for v in atoms.cell[:2])
+    exchange = []
+    anchor = bottom[0]
+    for operation, sign in (("inversion", -1), ("horizontal_reflection", 1)):
+        if unequal_depths or compositions[0] != compositions[1]:
+            break
+        reversed_z = aligned.copy()
+        reversed_z[:, :2] *= sign
+        reversed_z[:, 2] = np.ptp(z)-aligned[:, 2]
+        for target in top[symbols[top] == symbols[anchor]]:
+            points = reversed_z.copy()
+            points[:, :2] = (points[:, :2] + aligned[target, :2] - points[anchor, :2]) % 1
+            matches = []
+            for elem, tree in trees.items():
+                distance, indices = tree.query(points[symbols == elem])
+                matches.append(distance.max() <= tolerance/max(1, scale) and len(set(indices)) == len(indices))
+            if all(matches):
+                exchange.append(operation)
+                break
+    equivalent = bool(exchange)
+    status = ("equivalent_by_tested_operation" if equivalent else
+              "distinct_outer_plane_composition" if compositions[0] != compositions[1] else
+              "distinct_element_depth_profiles" if unequal_depths else
+              "equivalence_not_established")
+    return dict(bottom_outer_plane=compositions[0], top_outer_plane=compositions[1], plane_tolerance_A=tolerance,
+                exchange_operations=exchange, face_equivalence=status, body_thickness_A=float(np.ptp(z)),
+                max_element_depth_difference_A=depth_difference,
+                electrostatic_polarity="unresolved_without_charge_or_dipole_evidence")
+
+
+def verify_surface_faces(atoms, reported):
+    actual = surface_faces(atoms)
+    for field in ("top_outer_plane", "bottom_outer_plane", "face_equivalence", "exchange_operations", "electrostatic_polarity"):
+        if actual[field] != reported.get(field):
+            raise Blocked("Serialized slab differs from the recorded surface descriptor: " + field)
 
 
 def activate_construction_runtime():
@@ -201,6 +258,7 @@ def construct(data, fmt, family, pair, miller, cut, root, *, layers=None):
     if (check.get_chemical_symbols() != slab.get_chemical_symbols() or not np.allclose(check.cell, slab.cell)
             or not np.allclose(check.positions, slab.positions)):
         raise Blocked("Serialized slab differs from validated coordinates")
+    verify_surface_faces(check, validation["surface_faces"])
     with path.open("xb") as f:
         f.write(raw)
     sites = (dict(status="NEEDS_REVIEW", sites=[], reason_code="NO_ASSIGNED_SURFACE_FAMILY")
@@ -245,6 +303,9 @@ def reviewed_adsorption(assignment, snapshot, out, candidate):
     subject = dict(recipe=assignment, sources=sources)
     for ref in sources.values():
         source_bytes(root, ref)
+    if reported := candidate.get("structural_validation", {}).get("surface_faces"):
+        from .configuration_geometry import structure
+        verify_surface_faces(structure(source_bytes(root, sources[assignment["slab"]]), "vasp", [True,True,False]), reported)
 
     legacy = root / (key + "-placement.json")
     old_result = out / (key + "-adsorption") / "result.json"

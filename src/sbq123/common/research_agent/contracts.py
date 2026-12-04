@@ -3,6 +3,9 @@ import json
 import re
 
 
+MAX_STRUCTURE_ATOMS = 384
+
+
 class Blocked(Exception):
     """A prerequisite or a bounded resource is unavailable."""
 

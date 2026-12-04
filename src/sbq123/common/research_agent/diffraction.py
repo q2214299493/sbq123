@@ -168,8 +168,72 @@ def group_doublets(resolved, ratio, x, y, width):
                      dict(label="CuKa2", observed_two_theta_deg=float(right["center"]))]))
     for i, row in enumerate(resolved):
         if i not in paired:
-            excluded.append(dict(two_theta_deg=float(row["center"]), reason="No unique resolved Cu Kalpha pair"))
-    return families, excluded
+            competitors = [other for j, other in enumerate(resolved) if j != i]
+            try:
+                families.append(fit_overlapping_doublet(x, y, row, competitors, width, ratio))
+            except Blocked as exc:
+                excluded.append(dict(two_theta_deg=float(row["center"]), reason=str(exc)))
+    return sorted(families, key=lambda row: row["center"]), excluded
+
+
+def fit_overlapping_doublet(x, y, seed, competitors, width, ratio):
+    """Fit one isolated envelope with two Bragg-linked components and a single-line control."""
+    from scipy.optimize import curve_fit
+
+    index = seed["index"]
+    origin = x[index]
+    dx = np.median(np.diff(x[index-width:index+width+1]))
+
+    def secondary(primary):
+        argument = ratio * np.sin(np.deg2rad(primary/2))
+        return np.rad2deg(2 * np.arcsin(np.clip(argument, -1, 1)))
+
+    separation = secondary(origin)-origin
+    if not 1.5*dx <= separation <= 2.8*seed["width"] or secondary(origin) >= 179.:
+        raise Blocked("Cu Kalpha blend not identifiable at the sampled separation and width")
+    span = max(width, int(np.ceil(4.0*seed["width"]/dx + separation/dx)))
+    if span > 180 or index-span < 0 or index+span >= len(x) or any(
+            abs(other["index"]-index) <= span for other in competitors):
+        raise Blocked("Cu Kalpha blend lacks an isolated fitting interval")
+    t = x[index-span:index+span+1]-origin
+    values = y[index-span:index+span+1]
+    amplitude = float(np.ptp(values))
+    baseline = float(np.min(values))
+
+    def line(t, base, slope, amp, center, sigma):
+        return base + slope*t + amp*np.exp(-.5*((t-center)/sigma)**2)
+
+    def blend(t, base, slope, amp1, amp2, center, sigma):
+        second = secondary(center+origin)-origin
+        return line(t, base, slope, amp1, center, sigma) + amp2*np.exp(-.5*((t-second)/sigma)**2)
+
+    limit = 1.5*separation
+    upper_sigma = min(t[-1], -t[0])/2
+    try:
+        single, _ = curve_fit(line, t, values, p0=[baseline,0,amplitude,0,seed["width"]],
+                              bounds=([-np.inf,-np.inf,0,-limit,.5*dx], [np.inf,np.inf,np.inf,limit,upper_sigma]),
+                              maxfev=3000)
+        params, covariance = curve_fit(blend, t, values, p0=[baseline,0,.7*amplitude,.35*amplitude,-separation/3,seed["width"]],
+                                       bounds=([-np.inf,-np.inf,0,0,-limit,.5*dx],
+                                               [np.inf,np.inf,np.inf,np.inf,limit,upper_sigma]), maxfev=3000)
+    except (RuntimeError, ValueError) as exc:
+        raise Blocked("Constrained Cu Kalpha blend fit is unresolved") from exc
+    errors = np.sqrt(np.maximum(0, np.diag(covariance)))
+    single_sse = float(np.sum((values-line(t,*single))**2))
+    blend_sse = float(np.sum((values-blend(t,*params))**2))
+    # Require both components and a primary center to be individually supported, with
+    # strong improvement over one peak at the same sampling. No prescribed intensity ratio.
+    gain_needed = max(amplitude**2 * 1e-10 * len(t), 9*blend_sse/(len(t)-6))
+    if (not np.isfinite(errors).all() or errors[4] >= separation/3
+            or min(params[2:4]) <= max(.025*amplitude,3*max(errors[2:4]))
+            or single_sse-blend_sse <= gain_needed):
+        raise Blocked("Cu Kalpha components are not distinguishable from one peak")
+    center = origin+params[4]
+    return dict(index=index, center=center, sigma=errors[4], width=params[5],
+                members=[dict(label="CuKa1", fitted_two_theta_deg=float(center)),
+                         dict(label="CuKa2", fitted_two_theta_deg=float(secondary(center)))],
+                fit_diagnostics=dict(method="overlapping_bragg_linked_gaussians", single_sse=single_sse,
+                                     doublet_sse=blend_sse, sampling_deg=float(dx), component_amplitudes=params[2:4].tolist()))
 
 
 def spacing_uncertainty(center, independent_sigma, wavelength, instrument):
@@ -246,6 +310,8 @@ def xrd(raw, representation, p):
             spacing_sigma, budget = spacing_uncertainty(center, sigma, w, instrument)
             members = row.get("members", [dict(label=radiation["components"][0]["label"], observed_two_theta_deg=float(center))])
             extra = dict(reflection_family=f"profile_peak_{i}", components=members, uncertainty_budget=budget)
+            if "fit_diagnostics" in row:
+                extra["fit_diagnostics"] = row["fit_diagnostics"]
         peaks.append(dict(two_theta_deg=float(center), uncertainty_two_theta_deg=float(sigma),
                           d_A=float(spacing), uncertainty_d_A=float(spacing_sigma), gaussian_sigma_deg=float(width), **extra))
     if not peaks:
@@ -253,7 +319,7 @@ def xrd(raw, representation, p):
     if instrument is not None:
         calibration.update(radiation=radiation, instrument=instrument, angle_axis_action="supplied coordinates used unchanged",
                            shared_covariance_axes=["fractional_wavelength_scale", "zero_deg", "specimen_height_mm"])
-    return dict(method="resolved_cu_ka_pair_bragg" if doublet else "gaussian_linear_baseline_bragg", peaks=peaks,
+    return dict(method="joint_cu_ka_profile_bragg" if doublet else "gaussian_linear_baseline_bragg", peaks=peaks,
                 unfit_peaks=unresolved, calibration=calibration,
                 uncertainty_model=("point scatter and a shared acquisition covariance; zero and height are residual axis errors"
                     if instrument is not None else "legacy per-peak marginal uncertainty; shared acquisition covariance unavailable"),

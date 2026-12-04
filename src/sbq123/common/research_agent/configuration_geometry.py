@@ -9,7 +9,7 @@ from ase.geometry import find_mic
 from ase.io import read
 from ase.neighborlist import neighbor_list
 
-from .contracts import Blocked
+from .contracts import Blocked, MAX_STRUCTURE_ATOMS
 
 
 def indices(values, count):
@@ -26,8 +26,8 @@ def structure(raw, fmt, pbc):
     if not isinstance(pbc, list) or len(pbc) != 3 or any(type(x) is not bool for x in pbc):
         raise ValueError("Declare three periodic boundary flags")
     frames = read(StringIO(raw.decode("utf8")), format=fmt, index=":")
-    if len(frames) != 1 or not 1 <= len(frames[0]) <= 256:
-        raise ValueError("Supply one frame of 1–256 atoms per coordinate source")
+    if len(frames) != 1 or not 1 <= len(frames[0]) <= MAX_STRUCTURE_ATOMS:
+        raise ValueError(f"Supply one frame of 1–{MAX_STRUCTURE_ATOMS} atoms per coordinate source")
     atoms = frames[0]
     if not np.isfinite(atoms.positions).all() or not np.isfinite(atoms.cell).all() or 0 in atoms.numbers:
         raise ValueError("Expected finite coordinates and identified elements")

@@ -7,7 +7,7 @@ import numpy as np
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json
 from .atomistic_contract import source_bytes
 from .construction_geometry import construct, group_species, read_bulk, reviewed_adsorption, slab_from_bulk
-from .contracts import Blocked, fields, identifier, string
+from .contracts import Blocked, MAX_STRUCTURE_ATOMS, fields, identifier, string
 from .measurement_images import number
 from .qualification import experimental_decision
 
@@ -158,7 +158,7 @@ def check_oxygen_fraction(constraint, atoms, recipe, model_sigma):
         return dict(status="unresolved", reason="No matching validated forward observable for this candidate")
     remaining = atoms.get_chemical_symbols().count("O")
     removed = len(recipe["removals"])
-    if type(sites) is not int or not 1 <= sites <= 256 or sites != remaining + removed:
+    if type(sites) is not int or not 1 <= sites <= MAX_STRUCTURE_ATOMS or sites != remaining + removed:
         raise ValueError("Oxygen-site denominator differs from the stoichiometric slab and declared removals")
     return compare_numeric(constraint["value"], removed / sites, constraint["uncertainty"], model_sigma)
 
@@ -183,8 +183,6 @@ def particle(bulk, recipe):
     center = np.asarray(recipe["center_fractional"], dtype=float)
     if center.shape != (3,) or not np.isfinite(center).all() or np.any((center < 0) | (center >= 1)):
         raise ValueError("Declare a finite particle center within the reference cell")
-    if np.pi / 6 * diameter**3 * len(bulk) / bulk.get_volume() > 320:
-        raise Blocked("Estimated particle exceeds the bounded atom budget")
     bounds = np.ceil(.5 * diameter * np.linalg.norm(bulk.cell.reciprocal(), axis=1) + 1).astype(int)
     if np.prod(2 * bounds + 1) * len(bulk) > 1_000_000:
         raise Blocked("Particle enumeration exceeds the bounded construction domain")
@@ -194,7 +192,7 @@ def particle(bulk, recipe):
     offsets = bulk.positions - center @ bulk.cell
     distances = np.linalg.norm(shifts[:, None] + offsets, axis=2)
     cell_ids, atom_ids = np.where(distances <= .5 * diameter)
-    if not 2 <= len(atom_ids) <= 256:
+    if not 2 <= len(atom_ids) <= MAX_STRUCTURE_ATOMS:
         raise Blocked("Particle size outside the bounded cooperative atom budget")
     atoms = bulk[atom_ids]
     atoms.positions += shifts[cell_ids]
@@ -295,7 +293,7 @@ def validate_geometry(atoms):
     from ase.data import covalent_radii
     from .configuration_geometry import neighbors
 
-    if len(atoms) < 2 or len(atoms) > 256 or not np.isfinite(atoms.positions).all():
+    if not 2 <= len(atoms) <= MAX_STRUCTURE_ATOMS or not np.isfinite(atoms.positions).all():
         raise Blocked("Candidate geometry outside bounded atom or coordinate domain")
     edges, clashes = neighbors(atoms, .65)
     radii = covalent_radii[atoms.numbers]
