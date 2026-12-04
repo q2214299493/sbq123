@@ -297,3 +297,44 @@ def test_description_missing_sites_inconsistent_metric_and_unread_evidence_are_r
     with pytest.raises(Blocked, match="changed"):
         c.read_card("bulk",doc,snapshot)
     assert not list(tmp_path.glob("*.vasp"))
+
+
+@pytest.mark.parametrize("mode", ["unique", "ambiguous", "wrong_formula", "incomplete", "unread", "tampered"])
+def test_assigned_vacancy_preserves_parent_indices_and_refuses_unsupported_occupancies(tmp_path, mode):
+    atoms = Atoms("MgOO", positions=[[0,0,0], [1.9,0,0], [0,3.1,0]], cell=[9,9,9], pbc=True)
+    parent = poscar(atoms)
+    raw = ("parent_formula: MgO2\nformula: MgO\nvacancy: O\n"
+           + ("anchor_A: 1 2.5 0.4\n" if mode == "ambiguous" else "anchor_A: 1 1.9 0.02\n")).encode()
+    if mode == "wrong_formula":
+        raw = raw.replace(b"formula: MgO\n", b"formula: Mg\n")
+    if mode == "incomplete":
+        raw = raw.split(b"anchor_A:")[0]
+    doc = catalog(parent)
+    doc["recipe"]["defects"] = {"source": "local_defect"}
+    doc["sources"]["notes"] = dict(path="defect.txt", sha256=sha256_bytes(raw))
+    doc["cards"]["local_defect"] = dict(source="notes", kind="research_request", polarity="support",
+                                        claims=dict(defects="one oxygen vacancy"), note="synthetic control", locator="test")
+    (tmp_path / "bulk.vasp").write_bytes(parent)
+    (tmp_path / "defect.txt").write_bytes(raw)
+    c.validate_catalog(doc)
+    snapshot = tmp_path / "assignment.json"
+    seen = {key: c.read_card(key,doc,snapshot) for key in doc["cards"] if mode != "unread" or key == "bulk"}
+    if mode == "tampered":
+        (tmp_path / "defect.txt").write_bytes(raw + b"\n")
+    action = dict(action="build-defect", bulk="source", basis=list(doc["cards"]), reason="Test assigned distance")
+    candidates, cache = {}, {}
+    if mode != "unique":
+        pattern = {"ambiguous": r"indices: \[2, 3\]", "wrong_formula": "conserve every site",
+                   "incomplete": "missing: anchors_A", "unread": "requires inspected", "tampered": "changed"}[mode]
+        with pytest.raises((Blocked, ValueError), match=pattern):
+            c.act(action,doc,seen,snapshot,tmp_path,candidates,cache)
+        assert not candidates and sorted(p.name for p in tmp_path.glob("*.vasp")) == ["bulk.vasp"]
+        return
+    key = c.act(action,doc,seen,snapshot,tmp_path,candidates,cache)["constructed"]
+    row = candidates[key]
+    assert row["output_to_parent_index_0based"] == [0,2]
+    assert row["removed_parent_index_1based"] == 2
+    assert row["parameter_source"]["sha256"] == sha256_bytes(raw)
+    assert not row["qualification"]["scientifically_qualified_for_dft"] and row["authorization"] == []
+    assert read(tmp_path / row["path"],format="vasp").positions == pytest.approx(atoms[[0,2]].positions)
+    assert c.act(action,doc,seen,snapshot,tmp_path,candidates,cache) == {"reused": key}

@@ -180,8 +180,10 @@ def read_plan(case_path, plan_path):
         raise Blocked("Characterization plan is bound to another Research Case")
     if optional:
         request = plan["initial_hypotheses"]
-        optional_holdout = ["holdout_peaks"] if isinstance(request, dict) and "holdout_peaks" in request else []
-        fields(request, "measurement", "sample_formula", "prototypes", *optional_holdout)
+        if not isinstance(request, dict):
+            raise ValueError("Expected an initial hypothesis request")
+        optional_request = [key for key in ("holdout_peaks", "fringe_bindings") if key in request]
+        fields(request, "measurement", "sample_formula", "prototypes", *optional_request)
         identifier(request["measurement"])
         if plan["references"] != {} or plan["candidates"] != []:
             raise ValueError("Initial hypotheses require an empty caller candidate and coordinate-reference catalog")
@@ -203,6 +205,32 @@ def comparisons(left, left_constraints, right=None, right_constraints=None, *, s
             for (key_a, a), (key_b, b) in pairs]
 
 
+def admitted_fringe_checks(bindings, prototypes, records, constraints):
+    from .experimental_models import integer_plane
+    from .measurement_images import number
+
+    if not isinstance(bindings, dict) or not bindings.keys() <= prototypes.keys():
+        raise ValueError("Fringe bindings must name registered prototypes")
+    for name, checks in bindings.items():
+        if prototypes[name]["role"] != "sample" or not isinstance(checks, list) or not 1 <= len(checks) <= 8:
+            raise ValueError("Bind 1–8 fringes for each selected sample prototype")
+        seen = set()
+        for check in checks:
+            fields(check, "constraint", "hkl", "model_sigma")
+            constraint_key = string(check["constraint"])
+            if constraint_key in seen:
+                raise ValueError("Duplicate fringe constraint")
+            seen.add(constraint_key)
+            integer_plane(check["hkl"])
+            number(check["model_sigma"], -1e-30, 50)
+            row = constraints.get(constraint_key)
+            record = records.get(row["measurement"]) if row else None
+            if (not record or record["acquisition"]["modality"] not in ("hrtem", "stem")
+                    or row["kind"] != "fringe_spacing" or row["measurement_sha256"] != record["sha256"]):
+                raise Blocked("Requested fringe is absent or lacks an admitted measurement binding: " + constraint_key)
+    return bindings
+
+
 def initial_candidates(out, request, specimen, recorded, constraints):
     from .initial_structure import generate
 
@@ -210,6 +238,11 @@ def initial_candidates(out, request, specimen, recorded, constraints):
     record = recorded.get(key)
     if not record or record["acquisition"]["modality"] != "xrd":
         return dict(outcome="abstained", reason="No admitted XRD measurement for the requested initial hypotheses"), {}
+    try:
+        fringe = admitted_fringe_checks(request.get("fringe_bindings", {}), request["prototypes"],
+                                       recorded, constraints)
+    except Blocked as exc:
+        return dict(outcome="abstained", reason=str(exc)), {}
     selected = {name: row for name, row in constraints.items() if row["measurement"] == key}
     artifact = record["acquisition"]["artifact"]
     publication = specimen.get("publication_identity", {})
@@ -219,6 +252,12 @@ def initial_candidates(out, request, specimen, recorded, constraints):
         out, request["prototypes"], selected, sample_formula=request["sample_formula"], excluded_dois=excluded_dois,
         holdout=request.get("holdout_peaks", []))
     initial.update(measurement=key, measurement_sha256=record["sha256"], raw_source=artifact)
+    if fringe:
+        initial["fringe_bindings"] = fringe
+        initial["fringe_scope"] = "Projected spacing screen of the XRD fit using declared indexing; no depth or unique orientation inference"
+        for proposal in proposals:
+            checks = fringe.get(proposal["recipe"]["reference"], [])
+            proposal["checks"] = [*proposal["checks"], *checks]
     return initial, candidate_models(out, out, proposals, references, constraints)
 
 

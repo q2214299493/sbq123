@@ -1,5 +1,6 @@
 """Bounded, evidence-led construction within one Director assignment."""
 import copy
+import re
 import time
 
 from jsonschema import Draft202012Validator
@@ -22,6 +23,8 @@ Signed Miller components are -1,0,1, not all zero. Cut 0 or 1 selects a distinct
 Cite the bulk card and available relevant literature. A registered ordered crystal description may supply the bulk.
 Use {"action":"build-bulk","bulk":"bulk catalog ID","basis":["read card IDs"],"reason":"why"}
 to reconstruct an assigned crystal description. Request missing sites or cell parameters in your open questions. Inspect each returned observation before choosing the next.
+Use {"action":"build-defect","bulk":"bulk catalog ID","basis":["read bulk and defect card IDs"],"reason":"why"}
+only for an assigned one-vacancy description with an explicit parent and numbered distance constraints.
 Compare at least two plausible surfaces or terminations if supported. Keep indexing convention uncertainty explicit.
 An optional adsorb action takes only candidate ID and needs an assigned exact placement recipe.
 Conclude {"action":"propose","comparison":{"exact generated candidate ID":"trade-off",...},
@@ -45,7 +48,7 @@ def validate_catalog(doc):
             string(value)
         string(card["note"])
         string(card["locator"])
-    optional = ["assessments"] if "assessments" in doc["recipe"] else []
+    optional = [name for name in ("assessments", "defects") if name in doc["recipe"]]
     recipe = fields(doc["recipe"], "bulks", "placement", *optional)
     grants = recipe.get("assessments", {})
     if not isinstance(grants, dict) or len(grants) > 6:
@@ -54,22 +57,7 @@ def validate_catalog(doc):
         identifier(name)
         if identifier(key) not in doc["sources"]:
             raise ValueError("Unregistered assessment manifest")
-    bulks = recipe["bulks"]
-    if not isinstance(bulks, dict) or len(bulks) > 8:
-        raise ValueError("Invalid registered bulk catalog")
-    for key, entry in bulks.items():
-        identifier(key)
-        fields(entry, "card", "format", "family", "pair")
-        if entry["card"] not in doc["cards"] or len(strings(entry["pair"])) != 2:
-            raise ValueError("Invalid bulk identity or coordination assignment")
-        card = doc["cards"][entry["card"]]
-        if entry["format"] == "crystal_description":
-            if card["kind"] not in ("literature", "research_request") or card["polarity"] != "support":
-                raise ValueError("Crystal description requires a supporting literature or research-request card")
-        elif entry["format"] not in ("optimade", "vasp", "cif") or card["kind"] != "observed":
-            raise ValueError("Invalid bulk source or format")
-        if entry["family"] is not None:
-            identifier(entry["family"])
+    validate_bulk_catalog(recipe["bulks"], recipe.get("defects", {}), doc["cards"])
     if recipe["placement"] is not None:
         r = recipe["placement"]
         refs = ("slab", "plan", "sites") if isinstance(r, dict) and "sites" in r else ("slab", "plan")
@@ -77,6 +65,31 @@ def validate_catalog(doc):
         if any(r[k] not in doc["sources"] for k in refs):
             raise ValueError("Unknown adsorption source")
         identifier(r["surface_family"])
+
+
+def validate_bulk_catalog(bulks, defects, cards):
+    if not isinstance(bulks, dict) or len(bulks) > 8:
+        raise ValueError("Invalid registered bulk catalog")
+    for key, entry in bulks.items():
+        identifier(key)
+        fields(entry, "card", "format", "family", "pair")
+        if entry["card"] not in cards or len(strings(entry["pair"])) != 2:
+            raise ValueError("Invalid bulk identity or coordination assignment")
+        card = cards[entry["card"]]
+        if entry["format"] == "crystal_description":
+            if card["kind"] not in ("literature", "research_request") or card["polarity"] != "support":
+                raise ValueError("Crystal description requires a supporting literature or research-request card")
+        elif entry["format"] not in ("optimade", "vasp", "cif") or card["kind"] != "observed":
+            raise ValueError("Invalid bulk source or format")
+        if entry["family"] is not None:
+            identifier(entry["family"])
+    if not isinstance(defects, dict) or not defects.keys() <= bulks.keys():
+        raise ValueError("Defect assignments must name registered bulk cells")
+    for bulk_key, key in defects.items():
+        card = cards.get(identifier(key), {})
+        if (key == bulks[bulk_key]["card"] or card.get("kind") not in ("literature", "research_request")
+                or card.get("polarity") != "support" or "defects" not in card.get("claims", {})):
+            raise ValueError("A defect assignment requires a distinct supporting defect card")
 
 
 def assessment(cards):
@@ -148,6 +161,64 @@ def search(doc, query):
              score=float(scores[i])) for i in sorted(range(len(keys)), key=lambda i: -scores[i])])
 
 
+def defect_description(raw):
+    """Extract explicitly labeled single-vacancy statements from the assigned excerpt."""
+    keys = ("parent_formula", "formula", "vacancy", "anchors_A")
+    if raw.lstrip().startswith(b"{"):
+        return fields(decode(raw), *keys)
+    stated = {}
+    anchors = []
+    for line in raw.decode("utf-8-sig").splitlines():
+        label, _, value = line.partition(":")
+        label, value = label.strip(), value.strip()
+        if label in keys[:3]:
+            if label in stated or not re.fullmatch(r"[A-Za-z0-9()]+", value):
+                raise ValueError("Invalid or duplicate defect field: " + label)
+            stated[label] = value
+        elif label == "anchor_A":
+            index, distance, sigma = value.split()
+            anchors.append(dict(parent_index=int(index), distance_A=float(distance), uncertainty_A=float(sigma)))
+    if anchors:
+        stated["anchors_A"] = anchors
+    return stated
+
+
+def build_defect(msg, doc, seen, snapshot, out, candidates, cache):
+    from .experimental_models import export, locate_vacancy
+
+    fields(msg, "action", "bulk", "basis", "reason")
+    bulk_key = identifier(msg["bulk"])
+    bulk = doc["recipe"]["bulks"][bulk_key]
+    key = doc["recipe"].get("defects", {}).get(bulk_key)
+    if key is None:
+        raise Blocked("No assigned vacancy description for this bulk")
+    basis = strings(msg["basis"])
+    if not set(basis) <= seen.keys() or not {key, bulk["card"]} <= set(basis):
+        raise ValueError("Defect construction requires inspected bulk and defect evidence")
+    reason = string(msg["reason"])
+    defect_ref, parent_ref = (doc["sources"][seen[k]["source"]] for k in (key, bulk["card"]))
+    defect = defect_description(source_bytes(snapshot.parent, defect_ref))
+    missing = {"parent_formula", "formula", "vacancy", "anchors_A"} - defect.keys()
+    if missing:
+        raise Blocked("Explicit vacancy description is missing: " + ", ".join(sorted(missing)))
+    raw = source_bytes(snapshot.parent, parent_ref)
+    signature = sha256_json([parent_ref["sha256"], bulk["format"], defect_ref["sha256"], key])
+    if signature in cache:
+        return {"reused": cache[signature]}
+    if len(candidates) >= 4:
+        raise ValueError("Candidate budget exhausted")
+    atoms = locate_vacancy(read_bulk(raw, bulk["format"]), defect)
+    row = export(out, "vacancy_" + signature[:20], atoms, raw, [], dict(kind="vacancy"))
+    row.update(bulk=bulk_key, bulk_sha256=parent_ref["sha256"], structure_type="vacancy", authorization=[],
+               basis=basis, rationale=reason, scientific_support="hypothesis", declared_defect=defect,
+               parameter_source=dict(card=key, locator=seen[key]["locator"], sha256=defect_ref["sha256"]),
+               qualification=dict(outcome="unresolved", geometry_validated=True, scientifically_qualified_for_dft=False),
+               limitations=["Host coordinates inherited from assigned parent; relaxation and applicability unresolved"])
+    candidates[row["id"]] = row
+    cache[signature] = row["id"]
+    return {"constructed": row["id"]}
+
+
 def read_card(key, doc, snapshot):
     card = doc["cards"][identifier(key)]
     ref = doc["sources"][card["source"]]
@@ -160,6 +231,8 @@ def read_card(key, doc, snapshot):
         if bulk["format"] == "crystal_description":
             record["structure"]["coordinate_origin"] = "symmetry_expansion_of_declared_sites"
             record["structure"]["declared_parameters"] = decode(raw)
+    elif key in doc["recipe"].get("defects", {}).values():
+        record["declared_defect"] = defect_description(raw)
     elif raw.lstrip().startswith(b"{"):
         data = decode(raw)
         if data.get("status_scope") == "retrieval_ranking_only":
@@ -202,11 +275,13 @@ def act(msg, doc, seen, snapshot, out, candidates, cache):
         return review[group]
     if msg["action"] in ("build", "build-bulk"):
         return build(msg, doc, seen, snapshot, out, candidates, cache)
+    if msg["action"] == "build-defect":
+        return build_defect(msg, doc, seen, snapshot, out, candidates, cache)
     fields(msg, "action", "candidate")
     if msg["action"] != "adsorb" or not doc["recipe"]["placement"]:
         raise ValueError("Missing exact reviewed AdsMind placement assignment")
     row = candidates[identifier(msg["candidate"])]
-    if row.get("structure_type") == "bulk":
+    if row.get("structure_type") in ("bulk", "vacancy"):
         raise Blocked("AdsMind placement requires a reviewed slab")
     row["adsorbates"] = reviewed_adsorption(doc["recipe"]["placement"], snapshot, out, row)
     return {"adsorbates": row["adsorbates"]}
@@ -233,17 +308,24 @@ def proposal(msg, seen, doc, candidates, task):
     return spec
 
 
+def construction_assignment(doc, task):
+    assigned = dict(assignment=task, cards=sorted(doc["cards"]), bulk_catalog=doc["recipe"]["bulks"])
+    if doc["recipe"].get("assessments"):
+        assigned["available_assessment_requests"] = [dict(action="assess", group=name) for name in sorted(doc["recipe"]["assessments"])]
+    if doc["recipe"].get("defects"):
+        assigned["defect_catalog"] = doc["recipe"]["defects"]
+    return assigned
+
+
 def decision_loop(answer, doc, task, snapshot, out, deadline, turns, actions, journal):
     seen, candidates, cache = {}, {}, {}
     spec, feedback, used = None, None, 0
+    assigned = construction_assignment(doc, task)
     for _ in range(turns):
         if time.monotonic() >= deadline:
             break
-        payload = dict(phase="critic" if spec else "proposer", assignment=task, cards=sorted(doc["cards"]),
-                       bulk_catalog=doc["recipe"]["bulks"], observations=seen, candidates=candidates,
+        payload = dict(phase="critic" if spec else "proposer", **assigned, observations=seen, candidates=candidates,
                        proposal=spec, feedback=feedback, actions_remaining=actions-used)
-        if doc["recipe"].get("assessments"):
-            payload["available_assessment_requests"] = [dict(action="assess", group=name) for name in sorted(doc["recipe"]["assessments"])]
         raw, binding = answer(payload)
         digest = sha256_json(payload)
         if binding and binding["input_sha256"] != digest:

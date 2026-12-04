@@ -1,10 +1,11 @@
 """End-to-end synthetic controls separated from public material validation."""
 from copy import deepcopy
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 
 import numpy as np
 import pytest
+from ase import Atoms
 from ase.build import bulk
 from ase.io import write
 from ase.spacegroup import crystal
@@ -290,6 +291,59 @@ def test_experiment_generates_initial_bulk_and_exploratory_slab_without_seed_fil
         assert candidate["geometry"]["sha256"] == sha256_file(tmp_path / "output" / candidate["geometry"]["path"])
     assert "surface and termination remain unverified" in result["candidates"]["slab1_fcc"]["assumptions"][-1]
     assert result == execute(tmp_path, inputs, plan, "deterministic-replay")
+
+
+@pytest.mark.parametrize("hkl,outcome", [([1,1,1], "consistent_hypothesis"), ([2,0,0], "rejected")])
+def test_joint_xrd_and_admitted_fringe_can_change_candidate_admission(tmp_path, monkeypatch, hkl, outcome):
+    control, _ = profile(bulk("Ni", "fcc", a=3.52, cubic=True).cell, [[1,1,1], [2,0,0], [2,2,0]])
+    image = np.tile(125 + 70 * np.cos(2 * np.pi * np.arange(160) / 8), (100, 1)).astype(np.uint8)
+    inputs, plan = make_case(tmp_path, monkeypatch, dict(xrd=control,
+                            fringe=("hrtem", "instrument_data", png(image), FRINGE_SETTINGS)))
+    plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula="Ni", prototypes=dict(fcc=cubic_prior()),
+                                      fringe_bindings=dict(fcc=[dict(constraint="fringe/0", hkl=hkl, model_sigma=0)]))
+    result = execute(tmp_path, inputs, plan)
+    row = result["candidates"]["bulk_fcc"]
+    assert row["qualification"]["outcome"] == outcome
+    assert not row["qualification"]["scientifically_qualified_for_dft"]
+    assert bool(row["geometry"]) == (outcome == "consistent_hypothesis")
+    assert row["constraints"]["fringe/0"]["measurement_sha256"] == result["measurements"]["fringe"]["sha256"]
+    assert result["initial_hypotheses"]["prototypes"]["fcc"]["cell_A"] == pytest.approx([3.52]*3, abs=1e-4)
+
+
+def test_initial_model_abstains_when_required_fringe_is_unavailable(tmp_path, monkeypatch):
+    control, _ = profile(bulk("Ni", "fcc", a=3.52, cubic=True).cell, [[1,1,1], [2,0,0], [2,2,0]])
+    inputs, plan = make_case(tmp_path, monkeypatch, dict(xrd=control))
+    plan["initial_hypotheses"] = dict(measurement="xrd", sample_formula="Ni", prototypes=dict(fcc=cubic_prior()),
+                                      fringe_bindings=dict(fcc=[dict(constraint="xrd/0", hkl=[1,1,1], model_sigma=0)]))
+    result = execute(tmp_path, inputs, plan)
+    assert result["initial_hypotheses"]["outcome"] == "abstained"
+    assert "admitted measurement binding" in result["initial_hypotheses"]["reason"]
+    assert not result["candidates"]
+
+
+@pytest.mark.parametrize("fraction,outcome", [(0.5, "consistent_hypothesis"), (0.2, "rejected")])
+def test_vacancy_candidate_checks_actual_parent_oxygen_count(tmp_path, monkeypatch, fraction, outcome):
+    observed = dict(observable="oxygen_vacancy_fraction", value=fraction, uncertainty=.02, unit="fraction",
+                    locator="synthetic composition", method="test only")
+    inputs, plan = make_case(tmp_path, monkeypatch, dict(composition=spectroscopy("composition", observed)))
+    parent = Atoms("MgOO", positions=[[0,0,0],[1.9,0,0],[0,3.1,0]], cell=[9,9,9], pbc=True)
+    buffer = StringIO()
+    write(buffer, parent, format="vasp", direct=True)
+    data = save(inputs, "parent.vasp", buffer.getvalue().encode())
+    plan["references"]["parent"] = dict(artifact=dict(path=data["file"], sha256=data["sha256"]),
+                                        format="vasp", origin="synthetic parent", review="test fixture")
+    defect = dict(parent_formula="MgO2", formula="MgO", vacancy="O",
+                  anchors_A=[dict(parent_index=1, distance_A=1.9, uncertainty_A=.02)])
+    plan["candidates"] = [dict(id="vacancy", hypothesis="Ordered parent with one missing site",
+                               assumptions=["Site distances supplied as a structural hypothesis"],
+                               recipe=dict(kind="vacancy", reference="parent", defect=defect),
+                               checks=[dict(constraint="composition/0", model_sigma=0)], adsorption=None)]
+    row = execute(tmp_path, inputs, plan)["candidates"]["vacancy"]
+    assert row["constraints"]["composition/0"]["model"] == .5
+    assert row["qualification"]["outcome"] == outcome
+    assert not row["qualification"]["scientifically_qualified_for_dft"]
+    if row["geometry"]:
+        assert row["geometry"]["output_to_parent_index_0based"] == [0,2]
 
 
 def test_autonomous_alternatives_and_incompatible_prototype_are_preserved(tmp_path, monkeypatch):

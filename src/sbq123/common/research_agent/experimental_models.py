@@ -114,8 +114,11 @@ def check_observation(constraint, atoms, bulk, recipe, check):
 
 
 def check_oxygen_fraction(constraint, atoms, recipe, model_sigma):
+    if recipe["kind"] == "vacancy" and atoms.info["vacancy"]["removed_element"] == "O":
+        return compare_numeric(constraint["value"], 1 / atoms.info["vacancy"]["parent_element_count"],
+                               constraint["uncertainty"], model_sigma)
     if recipe["kind"] != "slab":
-        return dict(status="inapplicable", reason="Oxygen vacancy fractions require a verified slab removal recipe")
+        return dict(status="inapplicable", reason="Oxygen vacancy fractions require a verified oxygen removal recipe")
     sites = recipe.get("oxygen_sites")
     if sites is None:
         return dict(status="unresolved", reason="No matching validated forward observable for this candidate")
@@ -175,6 +178,7 @@ def prepare(root, recipe, references):
         "slab": ("reference", "miller", "cut", "family", "pair", "removals"),
         "reference": ("reference", "pbc"),
         "particle": ("reference", "diameter_A", "center_fractional"),
+        "vacancy": ("reference", "defect"),
         "interface": ("lower", "upper", "gap_A", "max_strain_fraction", "shift_fractional"),
     }
     if kind not in required:
@@ -195,6 +199,8 @@ def prepare(root, recipe, references):
         bulk = read_bulk(data[0], refs[0]["format"])
         if kind == "particle":
             atoms = particle(bulk, recipe)
+        elif kind == "vacancy":
+            atoms = locate_vacancy(bulk, recipe["defect"])
         else:
             atoms, _ = slab_from_bulk(bulk, recipe["miller"], recipe["cut"])
             drops = indices(recipe["removals"], len(atoms))
@@ -204,6 +210,51 @@ def prepare(root, recipe, references):
                 del atoms[drops]
     validate_geometry(atoms)
     return atoms, bulk, sources, data[0]
+
+
+def locate_vacancy(parent, defect):
+    """Use explicit local constraints to find a single vacancy in an assigned ordered cell."""
+    from collections import Counter
+    from ase.formula import Formula
+
+    fields(defect, "parent_formula", "formula", "vacancy", "anchors_A")
+    parent_symbols = parent.get_chemical_symbols()
+    composition = Counter(parent_symbols)
+    element = string(defect["vacancy"])
+    if (not parent.pbc.all() or not 3 <= len(parent) <= 128 or
+            not composition[element] or Formula(string(defect["parent_formula"])).count() != dict(composition)):
+        raise Blocked("Vacancy requires the exact ordered parent cell composition")
+    expected = composition.copy()
+    expected[element] -= 1
+    if (+expected) != Counter(Formula(string(defect["formula"])).count()):
+        raise Blocked("Defect composition must conserve every site except one declared vacancy")
+    validate_geometry(parent)
+    anchors = defect["anchors_A"]
+    if not isinstance(anchors, list) or not 1 <= len(anchors) <= 8:
+        raise Blocked("Supply 1–8 explicit local distance constraints to numbered parent atoms")
+    candidates = np.flatnonzero(np.asarray(parent_symbols) == element)
+    observations = {}
+    for anchor in anchors:
+        fields(anchor, "parent_index", "distance_A", "uncertainty_A")
+        index = anchor["parent_index"]
+        if type(index) is not int or not 1 <= index <= len(parent) or index in observations:
+            raise ValueError("Use unique one-based anchor indices in the assigned parent")
+        distance = number(anchor["distance_A"], 0, 30)
+        sigma = number(anchor["uncertainty_A"], 0, 5)
+        measured = parent.get_distances(index - 1, candidates, mic=True)
+        observations[index] = dict(zip(candidates.tolist(), measured.tolist(), strict=True))
+        candidates = candidates[(candidates != index - 1) & (np.abs(measured - distance) <= 2 * sigma)]
+    if len(candidates) != 1:
+        raise Blocked(f"Vacancy site unresolved; matching one-based parent indices: {(candidates + 1).tolist()}")
+    removed = int(candidates[0])
+    kept = [i for i in range(len(parent)) if i != removed]
+    atoms = parent[kept]
+    validate_geometry(atoms)
+    atoms.info["vacancy"] = dict(removed_element=element, parent_element_count=composition[element],
+                                 removed_parent_index_1based=removed + 1, generated_to_parent_index=kept,
+                                 parent_distances_A=[dict(parent_index=index, distance_A=distances[removed])
+                                                     for index, distances in observations.items()])
+    return atoms
 
 
 def validate_geometry(atoms):
@@ -336,6 +387,11 @@ def export(out, key, atoms, bulk_raw, sources, recipe):
     name = key + "." + fmt
     with (out / name).open("xb") as output:
         output.write(raw)
-    return dict(id=key, path=name, sha256=sha256_bytes(raw), atom_count=len(atoms), formula=atoms.get_chemical_formula(),
-                pbc=grouped.pbc.tolist(), cell_A=grouped.cell.tolist() if grouped.pbc.any() else None,
-                output_to_generated_index_0based=order, geometry="unrelaxed", overlap_check="pass")
+    result = dict(id=key, path=name, sha256=sha256_bytes(raw), atom_count=len(atoms), formula=atoms.get_chemical_formula(),
+                  pbc=grouped.pbc.tolist(), cell_A=grouped.cell.tolist() if grouped.pbc.any() else None,
+                  output_to_generated_index_0based=order, geometry="unrelaxed", overlap_check="pass")
+    if recipe["kind"] == "vacancy":
+        remap = dict(atoms.info["vacancy"])
+        kept = remap.pop("generated_to_parent_index")
+        result.update(remap, output_to_parent_index_0based=[kept[i] for i in order])
+    return result
