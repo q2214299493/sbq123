@@ -5,8 +5,8 @@ from math import gcd, isfinite, lcm
 from io import BytesIO
 from pathlib import Path
 import re
-from urllib.error import URLError
-from urllib.parse import quote, urlencode
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, unquote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, write_json_exclusive
@@ -18,6 +18,7 @@ MAX_PUBLIC_BYTES = 512 * 1024
 CRYSTAL_FIELDS = {"formula", "space_group", "setting", "cell_A_deg", "sites"}
 MAX_COD_INSPECTED = 24
 MAX_COD_SELECTED = 5
+MAX_COD_CATALOG_BYTES = 8 * 1024 * 1024
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -28,9 +29,12 @@ class NoRedirect(HTTPRedirectHandler):
 def public_bytes(url):
     """GET a caller-constructed public endpoint without following redirects."""
     request = Request(url, headers={"User-Agent": "SBQ123-structure-research/1"})
+    parsed = urlsplit(url)
+    catalog = url.startswith(COD + "/") and parsed.path == urlsplit(COD).path + "/result"
+    limit = MAX_COD_CATALOG_BYTES if catalog else MAX_PUBLIC_BYTES
     with build_opener(NoRedirect).open(request, timeout=8) as response:
-        data = response.read(MAX_PUBLIC_BYTES + 1)
-    if len(data) > MAX_PUBLIC_BYTES:
+        data = response.read(limit + 1)
+    if len(data) > limit:
         raise ValueError("Public response exceeds the evidence byte limit")
     return data
 
@@ -145,27 +149,144 @@ def original_record(publication):
     return url, raw, links
 
 
+
+def metadata_url(value):
+    """Record an external public HTTPS locator without fetching arbitrary hosts."""
+    if not isinstance(value, str):
+        return None
+    parsed = urlsplit(value)
+    return value if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password else None
+
+
+def datacite_record(publication):
+    url = "https://api.datacite.org/dois/" + quote(publication, safe="/")
+    raw = public_bytes(url)
+    data = decode(raw)["data"]
+    attributes = data["attributes"]
+    if (data.get("type") != "dois" or bare_doi(data["id"]) != publication
+            or bare_doi(attributes["doi"]) != publication):
+        raise ValueError("DataCite DOI differs from requested publication")
+    landing = metadata_url(attributes.get("url"))
+    links = [dict(kind="dataset_landing_page", url=landing)] if landing else []
+    for related in (attributes.get("relatedIdentifiers") or [])[:24]:
+        kind = string(related["relationType"])
+        identity = related["relatedIdentifier"]
+        if related["relatedIdentifierType"] == "DOI":
+            parsed = urlsplit(identity)
+            if parsed.scheme == "https" and parsed.netloc in ("doi.org", "dx.doi.org"):
+                identity = unquote(parsed.path.removeprefix("/"))
+            try:
+                doi = bare_doi(identity)
+            except ValueError:
+                links.append(dict(kind="unresolved_related_identifier", relation=kind, reason="Invalid related DOI"))
+                continue
+            links.append(dict(kind="related_identifier", relation=kind, doi=doi,
+                              resource_type=related.get("resourceTypeGeneral")))
+        elif related["relatedIdentifierType"] == "URL" and (target := metadata_url(identity)):
+            path = urlsplit(target).path.lower()
+            file_locator = kind in ("HasPart", "IsSupplementedBy") and path.endswith(
+                (".zip", ".gz", ".tar", ".csv", ".cif", ".xlsx", ".txt", ".h5", ".pdf", ".xyz"))
+            links.append(dict(kind="declared_file_locator" if file_locator else "related_identifier", relation=kind,
+                              url=target, resource_type=related.get("resourceTypeGeneral")))
+    for item in (attributes.get("contentUrl") or [])[:12]:
+        if target := metadata_url(item):
+            links.append(dict(kind="declared_content_url", url=target))
+    return url, raw, links
+
+
+def mendeley_files(publication, landing):
+    record = re.fullmatch(r"10\.17632/([a-z0-9]{10})\.(\d+)", publication)
+    if not record or landing != f"https://data.mendeley.com/datasets/{record[1]}/{record[2]}":
+        return None
+    url = f"https://data.mendeley.com/public-api/datasets/{record[1]}/files?folder_id=root&version={record[2]}"
+    raw = public_bytes(url)
+    entries = decode(raw)
+    if not isinstance(entries, list):
+        raise ValueError("Expected a list of public Mendeley dataset files")
+    prefix = f"https://data.mendeley.com/public-files/datasets/{record[1]}/files/"
+    links = []
+    for item in entries[:24]:
+        content = item.get("content_details") or {}
+        target = metadata_url(content.get("download_url"))
+        if item.get("status") == "COMPLETED" and target and target.startswith(prefix):
+            links.append(dict(kind="repository_file", name=item["filename"], url=target,
+                              repository_sha256=content.get("sha256_hash"), size_bytes=content.get("size"),
+                              source="mendeley"))
+    return url, raw, links
+
+
+def publication_details(folder, result):
+    publication = result["publication"]
+    provider = "zenodo" if re.fullmatch(r"10\.5281/zenodo\.\d+", publication) else "crossref"
+    try:
+        url, raw, links = original_record(publication)
+    except (HTTPError, URLError, OSError) as exc:
+        result["events"].append(dict(stage="original_publication", source=provider, status="unavailable", reason=str(exc)))
+        if provider == "crossref" and (not isinstance(exc, HTTPError) or exc.code in (404, 410, 429, 500, 502, 503, 504)):
+            provider = "datacite"
+            try:
+                url, raw, links = datacite_record(publication)
+            except (URLError, OSError, ValueError, KeyError, TypeError) as fallback_error:
+                result["events"].append(dict(stage="original_publication", source=provider, status="unavailable",
+                                             reason=str(fallback_error)))
+                return
+        else:
+            return
+    except (ValueError, KeyError, TypeError) as exc:
+        result["events"].append(dict(stage="original_publication", source=provider, status="rejected", reason=str(exc)))
+        return
+    result["original_record"] = dict(store_bytes(folder,"original.json",raw,url), source=provider,
+                                     interpretation="registry or repository metadata only")
+    result["published_links"] = [dict(link, source=provider) for link in links]
+    if provider == "datacite":
+        landing = next((link["url"] for link in links if link["kind"]=="dataset_landing_page"),None)
+        try:
+            listing = mendeley_files(publication,landing)
+            if listing:
+                link_url, listing_raw, files = listing
+                result["file_catalog"] = dict(store_bytes(folder,"mendeley-files.json",listing_raw,link_url),source="mendeley")
+                result["published_links"].extend(files)
+        except (URLError, OSError, ValueError, KeyError, TypeError) as exc:
+            result["events"].append(dict(stage="public_files",source="mendeley",status="unavailable",reason=str(exc)))
+        if not any(link["kind"] in ("declared_content_url","declared_file_locator","repository_file")
+                   for link in result["published_links"]):
+            result["events"].append(dict(stage="public_files",source=provider,status="no_file_links_verified",
+                                         reason="Metadata did not provide direct file links or a supported public inventory"))
+
+
 def cod_catalog(formula):
+    """Fetch an element-set catalog and filter formula ratios locally before paging."""
     values = formula_counts(formula)
     if len(values) > 8:
         raise ValueError("COD discovery supports at most eight distinct elements")
-    params = dict(formula=canonical_formula(formula, " "), format="json",
-                  strictmin=len(values), strictmax=len(values))
+    params = dict(format="json", strictmin=len(values), strictmax=len(values))
     params.update({f"el{i}": element for i, element in enumerate(sorted(values), 1)})
     url = COD + "/result?" + urlencode(params)
     raw = public_bytes(url)
     rows = decode(raw)
-    if not isinstance(rows, list):
+    if not isinstance(rows,list):
         raise ValueError("Expected COD search records")
-    matching = []
+    matching={}
     for row in rows:
         try:
-            if isinstance(row, dict) and formula_counts(row["formula"]) == values:
-                matching.append((accession(str(row["file"])), row))
+            if formula_counts(row["formula"]) != values:
+                continue
+            # Cell formula, when provided, must agree as a composition ratio.
+            cell_formula = row.get("cellformula")
+            if cell_formula not in (None,"",".","?") and formula_counts(cell_formula)!=values:
+                continue
+            matching[accession(str(row["file"]))] = row
         except (KeyError, ValueError, TypeError):
             continue
-    matching.sort(key=lambda item: (not bool(item[1].get("doi")), item[0]))
-    return url, raw, dict(matching)
+    return url, raw, matching
+
+
+def diversified_rows(rows, family):
+    groups = {}
+    for row in rows:
+        groups.setdefault(family(row), []).append(row)
+    return [group[i] for i in range(max(map(len, groups.values()), default=0))
+            for group in groups.values() if i < len(group)]
 
 
 def decode_crystal(raw, code, formula, excluded_dois, *, specimen_conditions=None):
@@ -200,12 +321,12 @@ def decode_crystal(raw, code, formula, excluded_dois, *, specimen_conditions=Non
     condition_status = condition_comparison(specimen_conditions, temperature, pressure)
     atoms = read_bulk(raw, "cif")
     cell_counts = formula_counts(atoms.get_chemical_formula(), reduce=False)
-    if formula_counts(atoms.get_chemical_formula()) != counts:
+    if set(atoms.get_chemical_symbols()) != set(counts) or formula_counts(atoms.get_chemical_formula()) != counts:
         raise Blocked("Expanded COD composition differs from the requested material")
     z = block.get("_cell_formula_units_z")
     if z is not None and z not in ("?", "."):
         declared = formula_counts(cif_formula, reduce=False)
-        if not isinstance(z, (float, int)) or z <= 0 or any(cell_counts[e] != n*z for e, n in declared.items()):
+        if type(z) not in (float,int) or not isfinite(z) or z <= 0 or any(cell_counts[e] != n*Fraction(str(z)) for e, n in declared.items()):
             raise Blocked("Declared CIF formula and cell Z disagree with expanded sites")
     sg = atoms.info.get("spacegroup")
     if sg is None:
@@ -218,7 +339,7 @@ def decode_crystal(raw, code, formula, excluded_dois, *, specimen_conditions=Non
              for e, coordinates in zip(elements, zip(*required_axes, strict=True), strict=True)]
     cell = atoms.cell.cellpar().tolist()
     crystal = dict(formula=canonical_formula(formula), space_group=sg.no, setting=sg.setting, cell_A_deg=cell, sites=sites)
-    expanded = expand_ordered_crystal(formula, sg.no, sg.setting, cell, sites)
+    expanded = expand_ordered_crystal(crystal["formula"], sg.no, sg.setting, cell, sites)
     validate_geometry(expanded)
     # Regenerating the CIF with the standard ASE setting must preserve each site.
     left = sorted(zip(atoms.get_chemical_symbols(), (np.round(atoms.get_scaled_positions(), 6) % 1).tolist()))
@@ -261,7 +382,7 @@ def store_bytes(folder, name, raw, url):
     return dict(path=name, sha256=sha256_bytes(raw), origin=url)
 
 
-def recover(folder, *, formula=None, publication=None, cod=(), exclude_cods=(), exclude_dois=(), specimen_conditions=None, search_crystals=True):
+def recover(folder, *, formula=None, publication=None, cod=(), exclude_cods=(), exclude_dois=(), specimen_conditions=None, search_crystals=True, cod_offset=0):
     """Store public artifacts and conditional parents; retain errors and unresolved links."""
     if formula is not None:
         formula_counts(formula)
@@ -270,6 +391,8 @@ def recover(folder, *, formula=None, publication=None, cod=(), exclude_cods=(), 
     skipped = {accession(value) for value in exclude_cods}
     requested = list(dict.fromkeys(accession(value) for value in cod))
     catalog = {}
+    if type(cod_offset) is not int or cod_offset < 0 or requested and cod_offset:
+        raise ValueError("Use a nonnegative catalog offset only for discovered COD records")
     if len(requested) > 5:
         raise ValueError("Supply at most five COD accessions per recovery")
     folder.mkdir()
@@ -277,17 +400,13 @@ def recover(folder, *, formula=None, publication=None, cod=(), exclude_cods=(), 
                   formula=formula, publication=publication, published_links=[], structures={}, events=[],
                   exclusions=dict(cod=sorted(skipped), dois=sorted(excluded)), execution_authorization=[])
     if publication:
-        try:
-            url, raw, links = original_record(publication)
-            result["original_record"] = store_bytes(folder, "original.json", raw, url)
-            result["published_links"] = links
-        except (URLError, OSError, ValueError, KeyError, TypeError) as exc:
-            result["events"].append(dict(stage="original_publication", status="unavailable", reason=str(exc)))
+        publication_details(folder,result)
     if search_crystals and formula and not requested:
         try:
             url, raw, catalog = cod_catalog(formula)
-            requested = list(catalog)
-            result["catalog"] = store_bytes(folder, "cod-search.json", raw, url)
+            requested = sorted(catalog,key=lambda code:(not bool(catalog[code].get("doi")),code))
+            result["catalog"] = dict(store_bytes(folder, "cod-search.json", raw, url), source="cod",
+                                     upstream_records=len(decode(raw)))
         except (URLError, OSError, ValueError, KeyError, TypeError) as exc:
             result["events"].append(dict(stage="cod_discovery", status="unavailable", reason=str(exc)))
     if search_crystals and not formula:
@@ -295,29 +414,30 @@ def recover(folder, *, formula=None, publication=None, cod=(), exclude_cods=(), 
     # Filter source exclusions before spending the inspection budget.
     eligible = [code for code in requested if code not in skipped
                 and str(catalog.get(code, {}).get("doi", "")).lower() not in excluded]
+    eligible = diversified_rows(eligible, lambda code: catalog.get(code,{}).get("sgNumber") or catalog.get(code,{}).get("sg"))
+    page = eligible[cod_offset:cod_offset+MAX_COD_INSPECTED] if formula and search_crystals else []
     accepted = []
-    for code in eligible[:MAX_COD_INSPECTED] if formula and search_crystals else []:
+    for code in page:
         url = f"{COD}/{code}.cif"
         try:
             raw = public_bytes(url)
-            ref = store_bytes(folder, code + ".cif", raw, url)
+            ref = dict(store_bytes(folder, code + ".cif", raw, url),source="cod")
             crystal, meta = decode_crystal(raw, code, formula, excluded, specimen_conditions=specimen_conditions)
             prior = diffraction_prior(crystal, meta, code)
             accepted.append((code, dict(source=ref, metadata=meta, crystal=crystal, diffraction_prior=prior,
                 scope="different or unverified specimen; ordered-sites prior only")))
         except (URLError, OSError, ValueError, KeyError, TypeError, Blocked) as exc:
             result["events"].append(dict(stage="cod_structure", accession=code, status="excluded", reason=str(exc)))
-    # Round robin by standard space-group setting, then keep distinct same-group variants.
-    groups = {}
-    for code, row in accepted:
-        c = row["crystal"]
-        groups.setdefault((c["space_group"], c["setting"]), []).append((code, row))
-    diversified = [rows[i] for i in range(max(map(len, groups.values()), default=0))
-                   for rows in groups.values() if i < len(rows)]
+    diversified = diversified_rows(accepted, lambda row: (row[1]["crystal"]["space_group"],row[1]["crystal"]["setting"]))
     result["structures"] = {"cod_" + code: row for code, row in diversified[:MAX_COD_SELECTED]}
-    result["selection"] = dict(catalog_eligible=len(eligible), inspected=min(len(eligible), MAX_COD_INSPECTED),
-                               validated=len(accepted), represented_settings=len(groups),
-                               candidate_limit=MAX_COD_SELECTED, inspection_limit=MAX_COD_INSPECTED)
+    next_offset = cod_offset + len(page)
+    result["selection"] = dict(catalog_eligible=len(eligible), inspected=len(page), offset=cod_offset,
+                               next_offset=next_offset if page and next_offset<len(eligible) else None,
+                               validated=len(accepted), represented_settings=len({
+                                   (record["crystal"]["space_group"],record["crystal"]["setting"]) for _,record in accepted}),
+                               candidate_limit=MAX_COD_SELECTED, inspection_limit=MAX_COD_INSPECTED,
+                               accepted_accessions=[code for code,_ in diversified],
+                               not_selected=[code for code,_ in diversified[MAX_COD_SELECTED:]])
     result["status"] = "references_available" if result["structures"] else "no_eligible_reference"
     write_json_exclusive(folder / "recovery.json", result)
     return result
@@ -552,6 +672,7 @@ def arguments(commands):
     action.add_argument("--publication-doi")
     action.add_argument("--cod", action="append", default=[])
     action.add_argument("--exclude-cod", action="append", default=[])
+    action.add_argument("--cod-offset", type=int, default=0)
     action.add_argument("--exclude-doi", action="append", default=[])
     action.add_argument("--defect-plan", type=Path)
     action.add_argument("--supplement-manifest", type=Path)
@@ -583,7 +704,7 @@ def cli(args):
     blocked_basis = "sites" in declared and not {"space_group", "setting", "cell_A_deg"} <= declared.keys()
     recovered = {} if complete or blocked_basis else recover(
         out / "recovery", formula=declared.get("formula"), publication=args.publication_doi,
-        cod=args.cod, exclude_cods=args.exclude_cod, exclude_dois=args.exclude_doi)
+        cod=args.cod, exclude_cods=args.exclude_cod, exclude_dois=args.exclude_doi, cod_offset=getattr(args,"cod_offset",0))
     candidates, failures = literature_candidates(out, declared, recovered.get("structures", {}), source)
     needed = (sorted({"space_group", "setting", "cell_A_deg"} - declared.keys()) if blocked_basis else
               ["formula"] if not declared.get("formula") else ["source_bound_ordered_sites"] if not candidates else [])

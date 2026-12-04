@@ -45,7 +45,7 @@ def service(url):
     if url.endswith("/records/42"):
         return json.dumps(dict(doi=ORIGINAL, files=[dict(key="supplement.csv", links={"self": "https://zenodo.org/public"})])).encode()
     if "/result?" in url:
-        assert "formula=Ni" in url and "strictmax=1" in url and "el1=Ni" in url
+        assert "formula=" not in url and "strictmax=1" in url and "el1=Ni" in url
         return json.dumps([dict(file=IDENTITY, formula="- Ni -", doi=DOI),
                            dict(file="9912345", formula="- Cr -", doi="10.1000/other")]).encode()
     if url.endswith("/" + IDENTITY + ".cif"):

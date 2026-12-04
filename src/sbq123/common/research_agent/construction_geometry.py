@@ -13,7 +13,7 @@ def expand_ordered_crystal(formula, group, setting, cellpar, sites):
     from ase.data import atomic_numbers
     from ase.formula import Formula
     from ase.spacegroup import Spacegroup, crystal
-    from ase.spacegroup.spacegroup import SpacegroupNotFoundError
+    from ase.spacegroup.spacegroup import SpacegroupNotFoundError, SpacegroupValueError
     from .measurement_images import number
 
     if type(group) is not int or not 1 <= group <= 230 or type(setting) is not int or setting not in (1, 2):
@@ -49,7 +49,10 @@ def expand_ordered_crystal(formula, group, setting, cellpar, sites):
         # This routine expands a fully periodic bulk. Surface vacuum and
         # non-periodic coordinates from other construction routes are untouched.
         positions.append([x % 1 % 1 for x in xyz])
-    atoms = crystal(symbols, positions, spacegroup=space_group, cell=cell, onduplicates="error")
+    try:
+        atoms = crystal(symbols, positions, spacegroup=space_group, cell=cell, onduplicates="error")
+    except SpacegroupValueError as exc:
+        raise Blocked("Ordered basis declares symmetry-equivalent sites: " + str(exc)) from exc
     if Formula(atoms.get_chemical_formula()).reduce()[0].count() != Formula(string(formula)).reduce()[0].count():
         raise Blocked("Expanded crystal disagrees with the declared composition")
     if not 2 <= len(atoms) <= MAX_STRUCTURE_ATOMS:

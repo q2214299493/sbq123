@@ -233,8 +233,126 @@ def projected_iou(a, b, shift_limit):
     return dict(iou=nominal, iou_translation_sensitivity=[min(values), max(values)])
 
 
+
+def elemental_signals(raw, representation, settings):
+    panels = settings["panels"]
+    if representation == "published_figure" and isinstance(panels,list) and len(panels)==len(settings["elements"]):
+        return display_maps(raw,panels)
+    if representation == "instrument_data" and panels is None:
+        return list(count_maps(raw))
+    raise ValueError("EDS representation and channel map settings differ")
+
+
+def registration_frame(acquisition, raw, values, settings):
+    """Native x/y pixel-center axes, with EDS channel crops in their shared map frame."""
+    is_eds = acquisition["modality"] == "stem_eds"
+    maps = elemental_signals(raw,acquisition["representation"],settings) if is_eds else None
+    image = np.max(np.stack(maps),axis=0) if maps is not None else gray_image(raw)
+    scale = values.get("calibration")
+    if not scale or type(scale.get("uncertainty_nm_per_px")) not in (int,float):
+        raise Blocked("Registration requires calibrated pixels with uncertainty for both acquisitions")
+    if image.size > 4_000_000:
+        raise Blocked("Spatial registration grid exceeds the bounded pixel count")
+    return image,scale,maps
+
+
+def fit_registration(matrix, points, source_shape, target_shape, residual, source_scale, target_scale):
+    """Verify the submitted forward transform against native pixel centers and physical scales."""
+    if not isinstance(points,list) or not 3<=len(points)<=64:
+        raise Blocked("Registration requires at least three corresponding independent landmarks")
+    for item in points:
+        fields(item,"from_xy","to_xy")
+    source,target = (np.asarray([point[key] for point in points],dtype=float) for key in ("from_xy","to_xy"))
+    for xy,shape in ((source,source_shape),(target,target_shape)):
+        if xy.shape!=(len(points),2) or not np.isfinite(xy).all() or np.any(xy<0) or np.any(xy>np.array(shape[::-1])-1):
+            raise Blocked("Registration landmarks lie outside their declared native coordinates")
+        if np.linalg.matrix_rank(xy-xy.mean(axis=0))!=2:
+            raise Blocked("Registration landmarks must span both image dimensions")
+    a,b = matrix[:,:2],matrix[:,2]
+    observed = float(np.sqrt(np.mean(np.sum((source@a.T+b-target)**2,axis=1))))
+    if observed>residual+1e-7:
+        raise Blocked("Forward registration fails its declared landmark residual")
+    baseline = float(np.linalg.svd(target-target.mean(axis=0),compute_uv=False)[-1]/np.sqrt(len(points)))
+    if baseline<2 or residual >= .25*baseline:
+        raise Blocked("Registration precision is insufficient for the landmark baseline")
+    ss,ts = (scale["nm_per_px"] for scale in (source_scale,target_scale))
+    sigma = sum(scale["uncertainty_nm_per_px"]/scale["nm_per_px"] for scale in (source_scale,target_scale))
+    singular = np.linalg.svd(a*ts/ss,compute_uv=False)
+    if np.max(np.abs(singular-1))>3*sigma+2*residual/baseline+1e-6:
+        raise Blocked("Affine metric disagrees with the independent physical pixel scales")
+    return dict(observed_rms_px=observed,declared_rms_px=residual,landmark_baseline_px=baseline,
+                registration_fractional_bound=float(2*residual/baseline),physical_stretches=singular.tolist())
+
+
+def resample_registration(image, matrix, target_shape):
+    """Resample forward x/y registration to a target raster using inverse y/x sampling."""
+    from scipy.ndimage import affine_transform
+
+    a,b = matrix[:,:2],matrix[:,2]
+    inv = np.linalg.inv(a)
+    return affine_transform(image.astype("float32"),inv[::-1,::-1],offset=(-inv@b)[::-1],
+                            output_shape=target_shape,order=1,mode="constant",cval=np.nan)
+
+
+def mapped_fringe(row, matrix, shapes, source_scale, target_scale, fit):
+    """Transform an FFT reciprocal vector and the ROI from the original image."""
+    x0,y0,x1,y1 = row["roi"]
+    corners = np.asarray([[x0,y0],[x1-1,y0],[x1-1,y1-1],[x0,y1-1]],dtype=float)
+    a,b = matrix[:,:2],matrix[:,2]
+    mapped = corners@a.T+b
+    result = dict(roi_polygon_target_px=mapped.tolist(),
+                  roi_polygon_target_nm=(mapped*target_scale["nm_per_px"]).tolist())
+    residual = fit["declared_rms_px"]
+    if np.any(mapped<residual-1e-7) or np.any(mapped>np.asarray(shapes[1][::-1])-1-residual+1e-7):
+        return result|dict(status="out_of_target_field")
+    theta=np.deg2rad(row["normal_deg"])
+    q=np.linalg.solve(a.T,np.array([np.cos(theta),np.sin(theta)]))
+    ratio=target_scale["nm_per_px"]/source_scale["nm_per_px"]
+    length=float(row["value"]*ratio/np.linalg.norm(q))
+    condition=float(np.linalg.cond(a))
+    metric_bound=fit["registration_fractional_bound"]
+    relative_bound = (row["uncertainty"]/row["value"] +
+                      source_scale["uncertainty_nm_per_px"]/source_scale["nm_per_px"] +
+                      target_scale["uncertainty_nm_per_px"]/target_scale["nm_per_px"] +
+                      condition*(np.deg2rad(row["uncertainty_normal_deg"])+metric_bound))
+    return result|dict(status="registered", projected_center_target_px=mapped.mean(axis=0).tolist(),
+                       spacing_A=length, uncertainty_A=float(length*relative_bound),
+                       normal_deg=float(np.rad2deg(np.arctan2(q[1],q[0]))%180),
+                       uncertainty_normal_deg=float(condition*(row["uncertainty_normal_deg"] + np.rad2deg(metric_bound))),
+                       uncertainty_scope="conservative sum of native fringe, both scale terms and registration bounds")
+
+
+def registered_element_support(maps, settings, projected, matrix, original_roi, residual):
+    """Assess the observed channels only inside a registered fringe footprint."""
+    if maps is None:
+        return None
+    bmin=np.floor(np.min(projected,axis=0)).astype(int)
+    bmax=np.ceil(np.max(projected,axis=0)).astype(int)
+    x0,y0=bmin
+    x1,y1=bmax+1
+    yy,xx=np.mgrid[y0:y1,x0:x1]
+    a,b=matrix[:,:2],matrix[:,2]
+    inverse=np.linalg.inv(a)
+    native=(np.column_stack((xx.ravel(),yy.ravel()))-b)@inverse.T
+    shrink=residual*np.linalg.norm(inverse,axis=1)
+    valid=np.all((native>=np.asarray(original_roi[:2])+shrink) &
+                 (native<=np.asarray(original_roi[2:])-1-shrink),axis=1)
+    if not valid.any():
+        return dict(status="no_valid_overlap",elements=[])
+    fractions={}
+    for name,signal in zip(settings["elements"],maps,strict=True):
+        if np.ptp(signal)<=0:
+            continue
+        threshold=max(settings["thresholds_q95"])*np.quantile(signal,.95)
+        values=signal[y0:y1,x0:x1].ravel()[valid]
+        fractions[name]=float(np.mean(values>=threshold))
+    return dict(status="registered_projection",elements=[e for e,v in fractions.items() if v>0],
+                support_fraction=fractions, pixel_count=int(valid.sum()),
+                interpretation="signal overlap within the footprint; interface binding and depth unresolved")
+
 def elemental(raw, source, p):
-    fields(p, "elements", "panels", "thresholds_q95", "registration", "registration_sigma_px")
+    fields(p, "elements", "panels", "thresholds_q95", "registration", "registration_sigma_px",
+           *(p.keys() & {"calibration"}))
     from .contracts import string
 
     elements = p["elements"]
@@ -244,12 +362,7 @@ def elemental(raw, source, p):
         raise ValueError("Supply distinct elemental channel names")
     string(p["registration"])
     error = number(p["registration_sigma_px"], -1e-30, 128)
-    if source == "published_figure" and isinstance(p["panels"], list) and len(p["panels"]) == len(elements):
-        maps = display_maps(raw, p["panels"])
-    elif source == "instrument_data" and p["panels"] is None:
-        maps = list(count_maps(raw))
-    else:
-        raise ValueError("EDS representation and channel map settings differ")
+    maps = elemental_signals(raw,source,p)
     if len(maps) != len(elements) or len({a.shape for a in maps}) != 1 or any(min(a.shape) < 3 for a in maps):
         raise ValueError("Supply shape-matched registered EDS channels")
     if not isinstance(p["thresholds_q95"], list) or not 2 <= len(p["thresholds_q95"]) <= 8:
@@ -268,7 +381,9 @@ def elemental(raw, source, p):
         masks.append(dict(threshold_fraction_q95=t, masks=[dict(element=name, support_fraction=float(np.mean(x)))
                           for name, x in zip(elements, binary, strict=True)], overlaps=overlap))
     uniform = [element for element, field in zip(elements, maps, strict=True) if np.ptp(field) == 0]
+    scale = calibration(p["calibration"],maps[0]) if "calibration" in p else None
     return dict(method="registered_channel_relative_segmentation", shape_px=list(maps[0].shape),
+                **({"calibration":scale} if scale else {}),
                 thresholds=masks, registration=p["registration"], registration_sigma_px=error,
                 **({"unresolved_channels": uniform} if uniform else {}),
                 scope="projected display signal" if source == "published_figure" else "projected count-channel signals",

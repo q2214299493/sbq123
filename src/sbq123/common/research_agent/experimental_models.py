@@ -321,7 +321,7 @@ def oxide_defect_inputs(parent, plan):
     limit = plan["max_candidates"]
     electrons = plan["electron_compensation"]
     if (type(n_sub) is not int or not 0 <= n_sub <= 4 or type(n_vac) is not int or not 0 <= n_vac <= 4
-            or not n_sub+n_vac or type(limit) is not int or not 1 <= limit <= 16
+            or not n_sub+n_vac or type(limit) is not int or not 1 <= limit <= 64
             or type(electrons) is not int or abs(electrons) > 32):
         raise ValueError("Declare bounded whole-atom edits, signed electron compensation and output limit")
     if n_sub and (host in ("O", dopant) or host not in base or dopant not in atomic_numbers
@@ -374,7 +374,6 @@ def oxide_site_operations(sup, tolerance):
 
 def oxide_defect_candidates(parent, plan):
     """Enumerate orbits of explicitly charge-compensated ordered oxide realizations."""
-    from collections import Counter
     from math import comb
 
     try:
@@ -388,39 +387,82 @@ def oxide_defect_candidates(parent, plan):
     workload = comb(len(cations), n_sub)*comb(len(oxygen), n_vac)
     if workload > 50_000:
         raise Blocked("Defect configuration space exceeds the bounded symmetric enumeration budget")
-    seen, candidates, geometry_failures = set(), [], []
-    total_orbits = 0
+    orbits = defect_orbits(cations, oxygen, n_sub, n_vac, operations)
+    candidates, geometry_failures = materialize_defect_orbits(sup, orbits, dopant, expected, limit)
+    mapping = [dict(parent_index_0based=i, translation_cell=list(cell_index))
+               for cell_index in product(*(range(n) for n in repeat)) for i in range(len(parent))]
+    return candidates, dict(symmetry_tolerance_A=tolerance, symmetry_operations=len(operations), cell_repeat=repeat,
+                            total_orbits=len(orbits), occupancy_models_saved=len(candidates), orbits=orbits,
+                            selection="no truncation" if len(orbits) <= limit else
+                            "round robin across dopant-pair distance strata, then across vacancy-environment strata; no energy ranking",
+                            enumerated_configuration_count=workload, geometry_failures=geometry_failures,
+                            composition=dict(expected), supercell_to_parent=mapping, charge_model=plan,
+                            interpretation="Ordered realizations of an assumed composition; no determined vacancy location")
+
+
+def defect_orbits(cations, oxygen, n_sub, n_vac, operations):
+    seen, records = set(), []
     for replacements in combinations(cations,n_sub):
         for removals in combinations(oxygen,n_vac):
             state = (replacements,removals)
             if state in seen:
                 continue
-            seen.update((tuple(sorted(op[i] for i in replacements)), tuple(sorted(op[i] for i in removals)))
-                        for op in operations)
-            total_orbits += 1
-            if len(candidates) >= limit:
-                continue
-            keep = [i for i in range(len(sup)) if i not in removals]
-            atoms = sup.copy()
-            for i in replacements:
-                atoms[i].symbol = dopant
-            atoms = atoms[keep]
-            try:
-                validate_geometry(atoms)
-            except Blocked as exc:
-                geometry_failures.append(dict(substitutions=replacements, removals=removals, reason=str(exc)))
-                continue
-            if Counter(atoms.get_chemical_symbols()) != expected:
-                raise ValueError("Internal composition and mapping error")
-            candidates.append((atoms,dict(substituted_supercell_indices_0based=replacements,
-                removed_oxygen_supercell_indices_0based=removals, generated_to_supercell_0based=keep)))
-    mapping = [dict(parent_index_0based=i, translation_cell=list(cell_index))
-               for cell_index in product(*(range(n) for n in repeat)) for i in range(len(parent))]
-    return candidates, dict(symmetry_tolerance_A=tolerance, symmetry_operations=len(operations), cell_repeat=repeat,
-                            total_orbits=total_orbits, occupancy_models_saved=len(candidates),
-                            enumerated_configuration_count=workload, geometry_failures=geometry_failures,
-                            composition=dict(expected), supercell_to_parent=mapping, charge_model=plan,
-                            interpretation="Ordered realizations of an assumed composition; no determined vacancy location")
+            orbit = {(tuple(sorted(op[i] for i in replacements)), tuple(sorted(op[i] for i in removals)))
+                     for op in operations}
+            seen.update(orbit)
+            records.append(dict(orbit_id=f"orbit_{len(records):05}", multiplicity=len(orbit),
+                                substituted_supercell_indices_0based=replacements,
+                                removed_oxygen_supercell_indices_0based=removals))
+    return records
+
+
+def diverse_defect_order(orbits, distances):
+    from .structure_recovery import diversified_rows
+
+    def signature(pairs):
+        return tuple(sorted(round(float(distances[i,j]),4) for i,j in pairs))
+
+    groups = {}
+    for row in orbits:
+        dopants = row["substituted_supercell_indices_0based"]
+        vacancies = row["removed_oxygen_supercell_indices_0based"]
+        row["dopant_pair_distances_A"] = signature(combinations(dopants,2))
+        row["dopant_vacancy_distances_A"] = signature(product(dopants,vacancies))
+        row["vacancy_pair_distances_A"] = signature(combinations(vacancies,2))
+        groups.setdefault(row["dopant_pair_distances_A"],[]).append(row)
+    by_environment = [diversified_rows(rows,lambda row:(row["dopant_vacancy_distances_A"],row["vacancy_pair_distances_A"]))
+                      for rows in groups.values()]
+    return [group[i] for i in range(max(map(len,by_environment),default=0)) for group in by_environment if i<len(group)]
+
+
+def materialize_defect_orbits(supercell, orbits, dopant, expected, limit):
+    from collections import Counter
+
+    diversified = diverse_defect_order(orbits,supercell.get_all_distances(mic=True))
+    ordered = orbits if len(orbits)<=limit else diversified
+    candidates, failures = [], []
+    for row in ordered:
+        row["status"] = "not_exported_limit"
+        if len(candidates) >= limit:
+            continue
+        replacements = row["substituted_supercell_indices_0based"]
+        removals = row["removed_oxygen_supercell_indices_0based"]
+        keep = [i for i in range(len(supercell)) if i not in removals]
+        atoms = supercell.copy()
+        for i in replacements:
+            atoms[i].symbol=dopant
+        atoms=atoms[keep]
+        try:
+            validate_geometry(atoms)
+        except Blocked as exc:
+            row.update(status="geometry_rejected",reason=str(exc))
+            failures.append(row.copy())
+            continue
+        if Counter(atoms.get_chemical_symbols()) != expected:
+            raise ValueError("Internal composition and mapping error")
+        row["status"]="exported"
+        candidates.append((atoms,dict(row,generated_to_supercell_0based=keep)))
+    return candidates,failures
 
 def validate_geometry(atoms):
     from ase.data import covalent_radii
@@ -492,6 +534,10 @@ def model(out, root, proposal, references, constraints):
         evidence = constraints[ref]
         assessed[ref] = dict(check_observation(evidence, atoms, bulk, recipe, check),
                              measurement_sha256=evidence["measurement_sha256"], source=evidence["raw_source"])
+        if "spatial_registration" in evidence:
+            assessed[ref]["spatial_registration"] = evidence["spatial_registration"]
+        if "registered_projection" in evidence:
+            assessed[ref]["registered_projection"] = evidence["registered_projection"]
     if "orientation_pair" in proposal:
         pair = proposal["orientation_pair"]
         orientation = projected_orientation(pair, bulk, proposal["checks"], constraints, assessed)

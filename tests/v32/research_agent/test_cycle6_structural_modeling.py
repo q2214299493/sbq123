@@ -201,21 +201,26 @@ def test_coadsorption_requires_exact_source_and_preserves_support(tmp_path,monke
     buf=StringIO()
     write(buf,support,format="vasp")
     data={"slab":buf.getvalue().encode(),"co":b"2\ncontrol\nC 0 0 0\nO 0 0 1.15\n","h":b"1\ncontrol\nH 0 0 0\n"}
-    sources={k:dict(sha256=sha256_bytes(raw)) for k,raw in data.items()}|{"plan":dict(sha256="b"*64)}
+    sources={k:dict(sha256=sha256_bytes(raw)) for k,raw in data.items()}
     placements=[dict(site=f"site{i}",fragment=k,sha256=sources[k]["sha256"],surface_atom=i,binding_atom=0,
         rotation=np.eye(3).tolist(),offset_A=[0,0,z],contact_bounds_A=[z-.01,z+.01]) for i,(k,z) in enumerate([("co",1.8),("h",1.4)])]
     plan=dict(schema="sbq123-reviewed-rigid-adsorption/1",slab_sha256=sources["slab"]["sha256"],surface_family="reviewed_nickel",
               face="top",source=dict(locator="test-only evidence",review_scope="placement fixture"),placements=placements)
     recipe=dict(plan="plan",slab="slab",surface_family="reviewed_nickel")
+    data["plan"]=json.dumps(plan).encode()
+    sources["plan"]=dict(sha256=sha256_bytes(data["plan"]))
     with pytest.raises(Blocked,match="independent"):
         atomistic_geometry.reviewed_rigid_geometry(sources,data,recipe,plan,tmp_path/"unreviewed")
-    monkeypatch.setattr("sbq123.common.evidence.trust.approved",lambda kind,sha:kind=="adsorption_placement" and sha=="b"*64)
+    monkeypatch.setattr("sbq123.common.evidence.trust.approved",
+                        lambda kind,sha:kind=="adsorption_placement" and sha==sources["plan"]["sha256"])
     atomistic_geometry.reviewed_rigid_geometry(sources,data,recipe,plan,tmp_path/"reviewed")
     receipt=json.loads((tmp_path/"reviewed/result.json").read_bytes())["reviewed_placement"]
     assert receipt["atom_count"]==5 and len(receipt["placements"])==2
     assert len(receipt["support_output_indices_0based"])==len(support)
     assert not receipt["scientifically_qualified_for_dft"]
     placements[1]["surface_atom"]=0
+    data["plan"]=json.dumps(plan).encode()
+    sources["plan"]=dict(sha256=sha256_bytes(data["plan"]))
     with pytest.raises(Blocked,match="overlap"):
         atomistic_geometry.reviewed_rigid_geometry(sources,data,recipe,plan,tmp_path/"overlap")
 

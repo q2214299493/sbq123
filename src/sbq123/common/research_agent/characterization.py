@@ -597,7 +597,7 @@ def recover_intake(out, data, provenance, recovery, *, search_crystals=True):
     return dict(path="recovery/recovery.json", sha256=sha256_bytes(raw), status=report["status"])
 
 
-def observe_intake(path, doc, key):
+def observe_intake(path, doc, key, *, name_acquisition=False):
     """Measure a single hash-bound acquisition without source retrieval or construction."""
     extra = doc.keys() & {"holdout_peaks", "intensity_evidence"}
     fields(doc, "schema", "artifact", "modality", "representation", "supplements", *extra)
@@ -608,19 +608,32 @@ def observe_intake(path, doc, key):
     if doc["modality"] not in MODALITIES or doc["representation"] not in REPRESENTATIONS:
         raise ValueError("Unknown modality or representation")
     artifact = doc["artifact"]
-    raw = intake_artifact(path.parent, artifact)
-    data, provenance = intake_supplements(path.parent, doc["supplements"], artifact["sha256"])
     acquisition = {name: doc[name] for name in ("artifact", "modality", "representation")}
+    if name_acquisition:
+        acquisition["id"] = key
     error = None
+    data, provenance = dict(settings={}, specimen={}, prototypes={}), {}
+    admitted = False
     try:
+        raw = intake_artifact(path.parent, artifact)
+        if name_acquisition:
+            acquisition["artifact_verified"] = True
+        data, provenance = intake_supplements(path.parent, doc["supplements"], artifact["sha256"])
+        admitted = True
         values, missing, physical_units, effective = intake_measurement(acquisition, raw, data["settings"])
     except Blocked as exc:
+        if not name_acquisition and not admitted:
+            raise
+        if name_acquisition:
+            acquisition.setdefault("artifact_verified", False)
         missing = sorted(set(MEASUREMENT_INPUTS.get(doc["modality"], ())) - data["settings"].keys())
         values, physical_units, effective, error = {}, False, {}, str(exc)
     accounting = record_analysis_parameters(data["settings"], effective, provenance, nominal="nominal_scale" in values)
     record = dict(acquisition=acquisition, settings=effective, analysis_parameters=accounting, values=values, error=error,
                   evidence_class="blocked" if error else "measurement" if physical_units else "preliminary_observation",
                   specimen_identity="unverified")
+    if error:
+        record["declared_settings"] = data["settings"]
     record["sha256"] = sha256_json(record)
     constraints = {}
     if physical_units:
@@ -731,7 +744,7 @@ def collect_multimodal(root, entries, binding):
         identifier(key)
         item = decode(intake_artifact(root, ref, 65536))
         path = (root / ref["file"]).resolve()
-        data, provenance, record, constraints, missing = observe_intake(path, item, key)
+        data, provenance, record, constraints, missing = observe_intake(path, item, key, name_acquisition=True)
         leads[key] = (data, provenance, item)
         records[key] = record
         all_constraints.update(constraints)
@@ -813,7 +826,7 @@ def spatial_registration(root, ref, records):
     reviewed = approved("experimental_spatial_registration",ref["sha256"])
     results=[]
     for row in rows:
-        fields(row,"from","to","raw_sha256","affine_px","rms_residual_px","locator")
+        fields(row,"from","to","raw_sha256","affine_px","rms_residual_px","locator",*(row.keys() & {"fiducials_px"}))
         first,second=identifier(row["from"]),identifier(row["to"])
         if first==second or any(key not in records or records[key]["acquisition"]["modality"] not in
                                ("hrtem","stem","haadf_stem","stem_eds") for key in (first,second)):
@@ -822,13 +835,114 @@ def spatial_registration(root, ref, records):
         if row["raw_sha256"] != hashes:
             raise Blocked("Spatial registration is bound to different image artifacts")
         matrix=np.asarray(row["affine_px"],dtype=float)
-        if matrix.shape!=(2,3) or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix[:,:2]))<1e-9:
+        if matrix.shape!=(2,3) or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix[:,:2]))<1e-9 or np.linalg.cond(matrix[:,:2])>1e3:
             raise ValueError("Expected an invertible 2D affine map in pixels")
         number(row["rms_residual_px"],0,1e4)
         string(row["locator"])
         results.append(dict(status="reviewed_projected_registration" if reviewed else "pending_independent_review",
                             scope="2D raster correspondence", detail=row, evidence=ref))
     return results
+
+
+
+def native_registration_frames(root, keys, records, inputs):
+    from .measurement_images import registration_frame
+
+    frames=[]
+    for key in keys:
+        record=records[key]
+        manifest=(root/inputs[key]["manifest"]["file"]).resolve()
+        raw=intake_artifact(manifest.parent,record["acquisition"]["artifact"])
+        frames.append(registration_frame(record["acquisition"],raw,record["values"],record["settings"]))
+    return frames
+
+
+def registered_constraints(matrix, keys, frames, diagnostics, records, constraints, provenance):
+    from .measurement_images import mapped_fringe, registered_element_support
+    import numpy as np
+
+    first,second=keys
+    a,b=frames
+    transformed={}
+    details={}
+    scan = [((first,second), matrix, a,b,diagnostics)]
+    if a[2] is not None and b[2] is None:
+        inverse=np.linalg.inv(matrix[:,:2])
+        inverse_diagnostics = dict(diagnostics,declared_rms_px=diagnostics["declared_rms_px"]*float(np.linalg.norm(inverse,2)))
+        scan=[((second,first),np.column_stack((inverse,-inverse@matrix[:,2])),b,a,inverse_diagnostics)]
+    for (fringe_frame, overlay_frame), forward, source, target, fit in scan:
+        source_img,source_scale,_=source
+        target_img,target_scale,maps=target
+        for key,row in constraints.items():
+            if row["kind"] != "fringe_spacing" or row["measurement"] != fringe_frame:
+                continue
+            projected=mapped_fringe(row,forward,(source_img.shape,target_img.shape),source_scale,target_scale,fit)
+            details[key]=projected|dict(target_frame=overlay_frame)
+            if projected["status"]!="registered":
+                transformed[key]=None
+                continue
+            proof=dict(provenance, target_acquisition=overlay_frame, projection=projected,
+                       target_measurement_sha256=records[overlay_frame]["sha256"])
+            transformed[key]=dict(row,value=projected["spacing_A"],uncertainty=projected["uncertainty_A"],
+                                 normal_deg=projected["normal_deg"],
+                                 uncertainty_normal_deg=projected["uncertainty_normal_deg"],spatial_registration=proof)
+            support=registered_element_support(maps,records[overlay_frame]["settings"],
+                projected["roi_polygon_target_px"],forward,row["roi"],fit["declared_rms_px"])
+            if support is not None:
+                for eds_key,eds in constraints.items():
+                    if eds["kind"]=="element_distribution" and eds["measurement"]==overlay_frame:
+                        # The caller can explicitly bind the field-specific constraint by its qualified name.
+                        scoped=eds_key+"@"+key
+                        missing=sorted(set(eds["value"])-set(support["elements"]))
+                        transformed[scoped]=dict(eds,unresolved_channels=missing,spatial_registration=proof,
+                                                registered_projection=support)
+    return transformed,details
+
+
+def apply_registration(root, out, registration, records, inputs, constraints):
+    from .measurement_images import fit_registration,resample_registration
+    from sbq123.common.artifacts.artifact_io import sha256_file
+    import numpy as np
+
+    screening=dict(constraints)
+    assigned=set()
+    for i, receipt in enumerate(registration):
+        row=receipt["detail"]
+        if receipt["status"]!="reviewed_projected_registration":
+            receipt["application_status"]="pending_independent_review"
+            continue
+        if not row.get("fiducials_px"):
+            receipt.update(application_status="unresolved",reason="Independent paired pixel landmarks were not provided")
+            continue
+        keys=(row["from"],row["to"])
+        try:
+            frames=native_registration_frames(root,keys,records,inputs)
+        except Blocked as exc:
+            receipt.update(application_status="unresolved",reason=str(exc))
+            continue
+        source,target=frames
+        matrix=np.asarray(row["affine_px"],dtype=float)
+        diagnostics=fit_registration(matrix,row["fiducials_px"],source[0].shape,target[0].shape,
+                                     row["rms_residual_px"],source[1],target[1])
+        raster=resample_registration(source[0],matrix,target[0].shape)
+        if np.count_nonzero(np.isfinite(raster))<4:
+            raise Blocked("The approved registration has no usable projected overlap")
+        name=f"registered-{i:02}.npz"
+        np.savez_compressed(out/name,source_in_target_px=raster,target_native=target[0].astype("float32"))
+        common=dict(source_calibration=source[1],target_calibration=target[1],landmark_check=diagnostics,
+                    calibration_scope="physical distances are in the named target frame; projected only",
+                    overlay=dict(path=name,sha256=sha256_file(out/name)), registration_sha256=receipt["evidence"]["sha256"])
+        updates,details=registered_constraints(matrix,keys,frames,diagnostics,records,constraints,common)
+        if assigned & updates.keys():
+            raise Blocked("Multiple registrations define alternative frames for one measured constraint")
+        assigned.update(updates)
+        for key,value in updates.items():
+            if value is None:
+                screening.pop(key,None)
+            else:
+                screening[key]=value
+        receipt.update(common,application_status="applied",projected_measurements=details)
+    return screening
 
 
 def multimodal_intake(root, out, doc, intake_sha, recovery):
@@ -841,27 +955,47 @@ def multimodal_intake(root, out, doc, intake_sha, recovery):
     binding_ref = doc.get("specimen_binding")
     binding = intake_binding(root, binding_ref)
     leads, records, inputs, all_constraints, relationships, conflicts, conflict, linked = collect_multimodal(root,entries,binding)
-    registration = spatial_registration(root,doc.get("spatial_registration"),records)
+    blocked_acquisitions = [key for key,record in records.items() if record["error"]]
     out.mkdir()
     published = False
     try:
         candidates, recovered, missing, questions = {}, None, [], []
-        reason = "Conflicting acquisition evidence" if conflict else "Same-specimen linkage unresolved" if not linked else None
+        registration, screening = [], all_constraints
+        spatial_failure = None
+        try:
+            registration = spatial_registration(root,doc.get("spatial_registration"),records)
+            if linked and not blocked_acquisitions:
+                screening = apply_registration(root,out,registration,records,inputs,all_constraints)
+        except (Blocked,ValueError) as exc:
+            spatial_failure = str(exc)
+        blocked = conflict or bool(blocked_acquisitions) or spatial_failure is not None
+        pending = any(row.get("application_status")!="applied" for row in registration)
+        reason = (
+            "One or more acquisitions are blocked" if blocked_acquisitions else
+            "Conflicting acquisition evidence" if conflict else
+            spatial_failure if spatial_failure else
+            "Same-specimen linkage unresolved" if not linked else
+            "Spatial registration is unresolved" if pending else None
+        )
         initial = dict(outcome="abstained", reason=reason or "No requested XRD-anchored construction")
         if not linked:
             missing = ["same_specimen_and_treatment_linkage"]
             questions = [dict(fields=missing, reason=reason, question="Can you provide acquisition identifiers and a traceable record that links them to one specimen and treatment?")]
         request = doc.get("initial_hypotheses")
-        if request is not None and linked:
+        if request is not None and linked and not blocked and not pending:
             initial, candidates, recovered, missing, questions = joint_intake_candidates(
-                request,out,leads,records,inputs,all_constraints,binding,recovery)
+                request,out,leads,records,inputs,screening,binding,recovery)
+        if linked and pending and not blocked:
+            missing = ["verified_spatial_transform_and_calibration"]
+            questions = [dict(fields=missing, reason=reason, question="Provide the approved native image pair, corresponding landmarks and calibrated pixel scales.")]
         body = dict(schema="sbq123-characterization-intake-result/2", intake_sha256=intake_sha,
-                    status="BLOCKED" if conflict else "OBSERVED", reason=reason, specimen_linkage=binding_ref,
+                    status="BLOCKED" if blocked else "OBSERVED", reason=reason, specimen_linkage=binding_ref,
                     identity_status="declared_unverified" if linked else "unresolved",
                     evidence_relationships=relationships, contradictions=conflicts,
                     acquisition_inputs=inputs, measurements=records, constraints=all_constraints,
-                    pooled_constraints=sorted(all_constraints) if linked else [],
-                    registered_spatial_relationships=[row for row in registration if linked and row["status"]=="reviewed_projected_registration"],
+                    blocked_acquisitions=blocked_acquisitions, spatial_registration_error=spatial_failure,
+                    pooled_constraints=sorted(screening) if linked and not blocked and not pending else [],
+                    registered_spatial_relationships=[row for row in registration if linked and not blocked and row.get("application_status")=="applied"],
                     spatial_registration_assessment=registration,
                     initial_hypotheses=initial, candidates=candidates, recovery=recovered, next_questions=questions,
                     missing_for_measurement=[f"{key}/{field}" for key,row in inputs.items() for field in row["missing_for_measurement"]],
@@ -884,6 +1018,7 @@ def arguments(commands):
     action.add_argument("--recover", action="store_true", help="Search public records for missing exploratory inputs")
     action.add_argument("--cod", action="append", default=[], help="Known public COD record locator, optionally repeated")
     action.add_argument("--exclude-cod", action="append", default=[], help="Hold a COD reference out of recovery")
+    action.add_argument("--cod-offset", type=int, default=0)
     action.add_argument("--exclude-doi", action="append", default=[], help="Hold an entire reference publication out")
     action.add_argument("--compare-case", type=Path, help="Compare a second reviewed case without pooling its evidence")
     action.add_argument("--compare-plan", type=Path, help="Hash-bound measurement plan for the comparison case")
@@ -891,7 +1026,7 @@ def arguments(commands):
 
 def cli(args):
     recovery = dict(cod=getattr(args, "cod", []), exclude_cods=getattr(args, "exclude_cod", []),
-                    exclude_dois=getattr(args, "exclude_doi", []))
+                    exclude_dois=getattr(args, "exclude_doi", []), cod_offset=getattr(args,"cod_offset",0))
     recover_enabled = getattr(args, "recover", False)
     if (recover_enabled and args.intake is None) or (any(recovery.values()) and not recover_enabled):
         raise ValueError("Public recovery requires --intake and --recover")
