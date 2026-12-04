@@ -279,3 +279,47 @@ def test_spatial_registration_requires_exact_measurements_and_independent_review
     ref=put(tmp_path,"misbound.json",dict(registrations=[row]))
     with pytest.raises(Blocked,match="different image artifacts"):
         characterization.spatial_registration(tmp_path,ref,records)
+
+
+@pytest.mark.parametrize("symbol", ["CA", "Ca"])
+def test_explicit_cif_element_case_preserves_calcium(symbol):
+    # COD 7200686 declares the element in all caps in its neutron diffraction loop.
+    raw = f"""data_7200686
+_journal_paper_doi '10.1039/b820173k'
+_chemical_formula_sum 'Ca O'
+_space_group_IT_number 225
+_cell_formula_units_z 4
+_cell_length_a 4.81072
+_cell_length_b 4.81072
+_cell_length_c 4.81072
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+Ca1 {symbol} 0 0 0 1
+O1 O 0.5 0.5 0.5 1
+""".encode()
+    from sbq123.common.research_agent.configuration_geometry import structure
+    from sbq123.common.research_agent.construction_geometry import read_bulk
+
+    chemistry = {"Ca": 4, "O": 4}
+    assert read_bulk(raw, "cif").symbols.formula.count() == chemistry
+    assert structure(raw, "cif", [True, True, True]).symbols.formula.count() == chemistry
+    prior, _ = structure_recovery.decode_crystal(raw, "7200686", "CaO", set())
+    assert [site["element"] for site in prior["sites"]] == ["Ca", "O"]
+    with pytest.raises(Blocked, match="occupancy"):
+        read_bulk(raw.replace(b"O1 O 0.5 0.5 0.5 1", b"O1 O 0.5 0.5 0.5 0.5"), "cif")
+
+
+def test_cif_atom_labels_are_not_explicit_element_types():
+    raw = crystal(formula="C").replace(b"_atom_site_type_symbol\n", b"")
+    raw = raw.replace(b"\nNi1 Ni 0 0 0 ", b"\nCA 0 0 0 ")
+    from sbq123.common.research_agent.construction_geometry import read_bulk
+
+    assert set(read_bulk(raw, "cif").get_chemical_symbols()) == {"C"}

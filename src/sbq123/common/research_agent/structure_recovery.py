@@ -292,12 +292,10 @@ def diversified_rows(rows, family):
 def decode_crystal(raw, code, formula, excluded_dois, *, specimen_conditions=None):
     """Recover an ordered crystal description, checking formula and independent source."""
     import numpy as np
-    from ase.io.cif import parse_cif
-
-    from .construction_geometry import expand_ordered_crystal, read_bulk
+    from .construction_geometry import cif_blocks, expand_ordered_crystal, read_bulk
     from .experimental_models import validate_geometry
 
-    blocks = list(parse_cif(BytesIO(raw)))
+    blocks = list(cif_blocks(raw))
     if len(blocks) != 1 or blocks[0].name != code:
         raise ValueError("COD block differs from requested accession")
     block = blocks[0]

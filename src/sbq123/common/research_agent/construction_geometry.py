@@ -1,5 +1,5 @@
 """Bounded construction from an assigned bulk cell using ASE and the AdsMind owner."""
-from io import StringIO
+from io import BytesIO, StringIO
 from shutil import rmtree
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes, sha256_json
@@ -95,6 +95,24 @@ def crystal_description(raw, *, partial=False):
     return description
 
 
+def cif_blocks(data):
+    """Preserve the explicit element type in CIFs using uppercase atomic symbols."""
+    from ase.data import atomic_numbers
+    from ase.io.cif import CIFBlock, parse_cif
+
+    for block in parse_cif(BytesIO(data)):
+        symbols = block.get("_atom_site_type_symbol")
+        if not isinstance(symbols, list):
+            yield block
+            continue
+        # Some diffraction deposits spell Ca as CA. ASE otherwise reads only C.
+        # Atom labels can use arbitrary names and must not be normalized here.
+        normalized = [symbol.capitalize() if isinstance(symbol, str) and len(symbol) == 2
+                      and symbol.isupper() and symbol.capitalize() in atomic_numbers else symbol
+                      for symbol in symbols]
+        yield CIFBlock(block.name, dict(block) | {"_atom_site_type_symbol": normalized})
+
+
 def read_bulk(data, fmt):
     import numpy as np
     from ase import Atoms
@@ -120,10 +138,15 @@ def read_bulk(data, fmt):
         atoms = expand_ordered_crystal(description["formula"], description["space_group"],
                                        description["setting"], description["cell_A_deg"], description["sites"])
         validate_geometry(atoms)
-    elif fmt in ("vasp", "cif"):
-        atoms = read(StringIO(data.decode("utf-8")), format=fmt, index=0)
+    elif fmt == "cif":
+        block = next((block for block in cif_blocks(data) if block.has_structure()), None)
+        if block is None:
+            raise ValueError("CIF contains no crystal structure")
+        atoms = block.get_atoms()
         if any(len(v) != 1 or list(v.values()) != [1.] for v in atoms.info.get("occupancy", {}).values()):
             raise Blocked("Partial CIF occupancy requires review")
+    elif fmt == "vasp":
+        atoms = read(StringIO(data.decode("utf-8")), format="vasp", index=0)
     else:
         raise ValueError("Unknown bulk format")
     if (not 1 <= len(atoms) <= MAX_STRUCTURE_ATOMS or not np.all(atoms.pbc) or atoms.cell.rank != 3 or atoms.constraints
