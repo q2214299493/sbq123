@@ -5,7 +5,7 @@ from pathlib import Path
 
 from sbq123.common.artifacts.artifact_io import sha256_bytes
 from .atomistic_contract import source_bytes
-from .contracts import Blocked, MAX_STRUCTURE_ATOMS, decode, identifier
+from .contracts import Blocked, MAX_STRUCTURE_ATOMS, decode, fields, identifier, string
 
 
 def bounded_geometry(path, read_structure):
@@ -20,14 +20,17 @@ def generate(manifest, output):
 
 def generate_from_sources(root, sources, recipe, output):
     # The parent supplies a private snapshot. The model supplies no paths or arguments.
+    data = {k: source_bytes(root, ref) for k, ref in sources.items()}
+    plan = decode(data[recipe["plan"]])
+    if plan.get("schema") == "sbq123-reviewed-rigid-adsorption/1":
+        return reviewed_rigid_geometry(sources, data, recipe, plan, output)
+
     from sbq123.common.compat import activate
     activate("mkm")
     from scripts.adsmind_lite.core import detect_surface_sites, generate_candidates, validate_candidates
     from scripts.adsmind_lite.adsmind_common import require_ase_structure, write_json
     from scripts.runtime_resources import resource_path
 
-    data = {k: source_bytes(root, ref) for k, ref in sources.items()}
-    plan = decode(data[recipe["plan"]])
     surface = identifier(plan["surface_name"])
     if len(plan["species_plans"]) != 1:
         raise Blocked("This capability requires one reviewed adsorbate species")
@@ -90,6 +93,83 @@ def generate_from_sources(root, sources, recipe, output):
             sha256=sha256_bytes(path.read_bytes()), site=candidate["planned_site_class"], motif=mid, adsorbate=species,
             geometry="validated_initial_geometry", **receipts[mid])
     write_json(output / "result.json", candidates)
+
+
+def append_reviewed_fragment(atoms, plan, row, sources, data, parent_count):
+    import numpy as np
+    from sbq123.common.artifacts.artifact_io import require_sha256
+    from .configuration_geometry import structure
+    from .measurement_images import number
+
+    fields(row,"site","fragment","sha256","surface_atom","binding_atom","rotation","offset_A","contact_bounds_A")
+    key = identifier(row["fragment"])
+    if key not in data or sources[key]["sha256"] != require_sha256(row["sha256"],label="adsorbate fragment"):
+        raise Blocked("Adsorption placement does not bind the exact fragment")
+    fragment = structure(data[key],"xyz",[False,False,False])
+    root, anchor = row["surface_atom"],row["binding_atom"]
+    if type(root) is not int or not 0 <= root < parent_count or type(anchor) is not int or not 0 <= anchor < len(fragment):
+        raise Blocked("Adsorption placement needs valid mapped slab and fragment atoms")
+    bounds = row["contact_bounds_A"]
+    if not isinstance(bounds,list) or len(bounds)!=2:
+        raise ValueError("Declare minimum and maximum contact distances in angstroms")
+    lo, hi = (number(x,0,8) for x in bounds)
+    rotation, offset = np.asarray(row["rotation"],dtype=float),np.asarray(row["offset_A"],dtype=float)
+    normal = np.cross(atoms.cell[0],atoms.cell[1])
+    normal /= np.linalg.norm(normal)
+    if (rotation.shape!=(3,3) or not np.isfinite(rotation).all()
+            or not np.allclose(rotation @ rotation.T,np.eye(3),atol=1e-7,rtol=0)
+            or not np.isclose(np.linalg.det(rotation),1,atol=1e-7,rtol=0)
+            or offset.shape!=(3,) or not np.isfinite(offset).all() or not lo<=np.linalg.norm(offset)<=hi):
+        raise Blocked("Invalid reviewed rigid rotation or contact displacement")
+    face = 1 if plan["face"]=="top" else -1
+    if face*float(normal@offset)<=0:
+        raise Blocked("Placement displacement points through the selected slab face")
+    fragment.positions = (fragment.positions-fragment.positions[anchor]) @ rotation.T + atoms.positions[root]+offset
+    start = len(atoms)
+    atoms += fragment
+    distance = atoms.get_distance(root,start+anchor,mic=True)
+    if not lo<=distance<=hi:
+        raise Blocked("Periodic contact differs from the reviewed distance range")
+    return dict(site=identifier(row["site"]), fragment_sha256=row["sha256"], atoms=list(range(start,len(atoms))),
+                surface_atom_0based=root, binding_atom_0based=anchor, min_image_contact_A=float(distance),
+                species=fragment.get_chemical_formula())
+
+
+def reviewed_rigid_geometry(sources, data, recipe, plan, output):
+    """The AdsMind entry point accepts an independently pinned atom-mapped placement."""
+    from sbq123.common.artifacts.artifact_io import write_json_exclusive
+    from sbq123.common.evidence.trust import approved
+    from .configuration_geometry import structure
+    from .experimental_models import export, validate_geometry
+
+    fields(plan,"schema","slab_sha256","surface_family","face","source","placements")
+    fields(plan["source"],"locator","review_scope")
+    string(plan["source"]["locator"])
+    string(plan["source"]["review_scope"])
+    plan_digest = sources[recipe["plan"]]["sha256"]
+    raw = data[recipe["slab"]]
+    if (plan["slab_sha256"] != sha256_bytes(raw) or plan["surface_family"] != recipe["surface_family"]
+            or plan["face"] not in ("top","bottom") or not approved("adsorption_placement",plan_digest)):
+        raise Blocked("Adsorption needs independent exact slab, face and placement approval")
+    if not isinstance(plan["placements"],list) or not 1 <= len(plan["placements"]) <= 4:
+        raise ValueError("Supply up to four independently reviewed placements")
+    atoms = structure(raw,"vasp",[True,True,False])
+    count = len(atoms)
+    rows = [append_reviewed_fragment(atoms,plan,row,sources,data,count) for row in plan["placements"]]
+    if len({row["site"] for row in rows})!=len(rows):
+        raise Blocked("Duplicate site identity in co-adsorption placement")
+    validate_geometry(atoms)
+    output.mkdir()
+    receipt = export(output,"reviewed_placement",atoms,raw,[],dict(kind="reference"))
+    mapping = {idx:i for i,idx in enumerate(receipt["output_to_generated_index_0based"])}
+    for row in rows:
+        row["output_indices_0based"] = [mapping[i] for i in row.pop("atoms")]
+        row["parent_atom_output_index_0based"] = mapping[row["surface_atom_0based"]]
+    receipt.update(path=output.name + "/" + receipt["path"], placement_sha256=plan_digest, source=plan["source"],
+                   support_output_indices_0based=[mapping[i] for i in range(count)], placements=rows,
+                   scientifically_qualified_for_dft=False, authorization=[],
+                   interpretation="Unrelaxed evidence-bound rigid geometry; adsorption stability is unresolved")
+    write_json_exclusive(output/"result.json",{"reviewed_placement":receipt})
 
 
 if __name__ == "__main__":

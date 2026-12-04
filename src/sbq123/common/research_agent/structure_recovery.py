@@ -1,5 +1,7 @@
 """Bounded public evidence discovery for exploratory crystal candidates."""
 from datetime import datetime, timezone
+from fractions import Fraction
+from math import gcd, isfinite, lcm
 from io import BytesIO
 from pathlib import Path
 import re
@@ -13,6 +15,9 @@ from .contracts import Blocked, decode, string
 COD = "https://qiserver.ugr.es/cod"
 DOI = re.compile(r"10\.\d{4,9}/\S+")
 MAX_PUBLIC_BYTES = 512 * 1024
+CRYSTAL_FIELDS = {"formula", "space_group", "setting", "cell_A_deg", "sites"}
+MAX_COD_INSPECTED = 24
+MAX_COD_SELECTED = 5
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -43,14 +48,77 @@ def accession(value):
     return value
 
 
-def formula_counts(value):
+def formula_counts(value, *, reduce=True):
+    """Canonical element ratios with exact decimal parsing and cell-multiple support."""
     from ase.data import atomic_numbers
     from ase.formula import Formula
 
-    counts = Formula(string(value), strict=True).reduce()[0].count()
+    value = "".join(string(value).strip(" -").split())
+    tokens = re.findall(r"([A-Z][a-z]?)([0-9]*(?:\.[0-9]+)?)", value)
+    counts = {}
+    if tokens and "".join(e + n for e, n in tokens) == value:
+        for element, count in tokens:
+            amount = Fraction(count or "1")
+            if amount <= 0:
+                raise ValueError("Expected positive stoichiometric amounts")
+            counts[element] = counts.get(element, 0) + amount
+    else:
+        counts = Formula(value, strict=True).count()
     if not counts or "X" in counts or any(e not in atomic_numbers for e in counts):
         raise ValueError("Expected a chemical formula with real elements")
-    return counts
+    denominator = lcm(*(Fraction(v).denominator for v in counts.values()))
+    integers = {e: int(v * denominator) for e, v in counts.items()}
+    if not reduce:
+        return counts
+    common = gcd(*integers.values())
+    return {element: amount // common for element, amount in integers.items()}
+
+
+def canonical_formula(value, separator=""):
+    values = formula_counts(value)
+    order = ([el for el in ("C", "H") if el in values] + sorted(values.keys() - {"C", "H"})
+             if "C" in values else sorted(values))
+    return separator.join(el + (str(values[el]) if values[el] != 1 else "") for el in order)
+
+
+def condition_comparison(specimen, temperature, pressure):
+    from .contracts import fields
+    from .measurement_images import number
+
+    values = {"temperature_K": temperature, "pressure_kPa": pressure}
+    specimen = specimen if specimen is not None else {}
+    if not isinstance(specimen, dict) or not specimen.keys() <= values.keys():
+        raise ValueError("Declare specimen conditions in K and kPa")
+    result = {}
+    for key, observed in values.items():
+        declared = specimen.get(key)
+        max_value = 1e9 if key == "pressure_kPa" else 1e5
+        available = type(observed) in (int, float) and isfinite(observed) and 0 <= observed <= max_value
+        if declared is not None:
+            fields(declared, "value", "tolerance", "source")
+            target = number(declared["value"], -1e-30, max_value)
+            tolerance = number(declared["tolerance"], -1e-30, max_value)
+            string(declared["source"])
+            status = ("missing_source_condition" if not available else
+                      "compatible" if abs(observed - target) <= tolerance else "incompatible")
+            if status == "incompatible":
+                raise Blocked("COD structure differs from declared specimen " + key)
+        else:
+            lo, hi = ((270, 330) if key == "temperature_K" else (0, 200))
+            if available and not lo <= observed <= hi:
+                raise Blocked("Outside the supported near-ambient database-prior scope; declare specimen " + key)
+            status = "specimen_condition_unspecified" if available else "both_conditions_missing"
+        result[key] = dict(status=status, candidate_value=observed if available else None, specimen=declared)
+    return result
+
+
+def cif_bibliography(block):
+    title = block.get("_publ_section_title")
+    journal = block.get("_journal_name_full") or block.get("_journal_name_abbrev")
+    year = block.get("_journal_year")
+    if not title or not journal or type(year) is not int or not 1800 <= year <= 2100:
+        raise Blocked("DOI-less CIF lacks a traceable title, journal and year")
+    return dict(title=" ".join(string(title).split()), journal=string(journal), year=year)
 
 
 def original_record(publication):
@@ -79,27 +147,28 @@ def original_record(publication):
 
 def cod_catalog(formula):
     values = formula_counts(formula)
-    if "C" in values:
-        order = [e for e in ("C", "H") if e in values] + sorted(values.keys() - {"C", "H"})
-    else:
-        order = sorted(values)
-    if len(order) > 8:
+    if len(values) > 8:
         raise ValueError("COD discovery supports at most eight distinct elements")
-    normalized = " ".join(e + (str(values[e]) if values[e] != 1 else "") for e in order)
-    params = dict(formula=normalized, format="json", strictmin=len(order), strictmax=len(order))
-    params.update({f"el{i}": element for i, element in enumerate(order, 1)})
+    params = dict(formula=canonical_formula(formula, " "), format="json",
+                  strictmin=len(values), strictmax=len(values))
+    params.update({f"el{i}": element for i, element in enumerate(sorted(values), 1)})
     url = COD + "/result?" + urlencode(params)
     raw = public_bytes(url)
     rows = decode(raw)
     if not isinstance(rows, list):
         raise ValueError("Expected COD search records")
-    matching = [row for row in rows if isinstance(row, dict) and "file" in row and "formula" in row
-                and row["formula"].strip(" -") == normalized]
-    matching.sort(key=lambda row: (not bool(row.get("doi")), str(row["file"])))
-    return url, raw, [accession(str(row["file"])) for row in matching]
+    matching = []
+    for row in rows:
+        try:
+            if isinstance(row, dict) and formula_counts(row["formula"]) == values:
+                matching.append((accession(str(row["file"])), row))
+        except (KeyError, ValueError, TypeError):
+            continue
+    matching.sort(key=lambda item: (not bool(item[1].get("doi")), item[0]))
+    return url, raw, dict(matching)
 
 
-def decode_crystal(raw, code, formula, excluded_dois):
+def decode_crystal(raw, code, formula, excluded_dois, *, specimen_conditions=None):
     """Recover an ordered crystal description, checking formula and independent source."""
     import numpy as np
     from ase.io.cif import parse_cif
@@ -113,22 +182,31 @@ def decode_crystal(raw, code, formula, excluded_dois):
     block = blocks[0]
     if str(block.get("_cod_database_code", code)) != code:
         raise ValueError("Inconsistent accession in COD block")
-    doi = bare_doi(block.get("_journal_paper_doi") or "")
+    doi_text = block.get("_journal_paper_doi")
+    doi = bare_doi(doi_text) if doi_text not in (None, "", ".", "?") else None
+    bibliography = None if doi else cif_bibliography(block)
+    if not doi and excluded_dois:
+        raise Blocked("DOI-less CIF cannot be cleared against publication exclusions")
     if doi in excluded_dois:
         raise Blocked("Target or sealed reference publication cannot supply a structural prior")
     counts = formula_counts(formula)
-    if formula_counts(block["_chemical_formula_sum"].replace(" ", "")) != counts:
+    cif_formula = block["_chemical_formula_sum"]
+    if formula_counts(cif_formula) != counts:
         raise Blocked("COD chemical formula differs from the requested material")
     if any(x != 1.0 for x in block.get("_atom_site_occupancy", [])):
         raise Blocked("Partial or mixed occupancy requires an explicit realization")
     pressure = block.get("_diffrn_ambient_pressure")
     temperature = block.get("_diffrn_ambient_temperature", block.get("_cell_measurement_temperature"))
-    if ((pressure is not None and (type(pressure) not in (int, float) or not 0 <= pressure <= 200))
-            or (temperature is not None and (type(temperature) not in (int, float) or not 270 <= temperature <= 330))):
-        raise Blocked("Outside the supported near-ambient database-prior scope")
+    condition_status = condition_comparison(specimen_conditions, temperature, pressure)
     atoms = read_bulk(raw, "cif")
+    cell_counts = formula_counts(atoms.get_chemical_formula(), reduce=False)
     if formula_counts(atoms.get_chemical_formula()) != counts:
         raise Blocked("Expanded COD composition differs from the requested material")
+    z = block.get("_cell_formula_units_z")
+    if z is not None and z not in ("?", "."):
+        declared = formula_counts(cif_formula, reduce=False)
+        if not isinstance(z, (float, int)) or z <= 0 or any(cell_counts[e] != n*z for e, n in declared.items()):
+            raise Blocked("Declared CIF formula and cell Z disagree with expanded sites")
     sg = atoms.info.get("spacegroup")
     if sg is None:
         raise Blocked("COD structure lacks a readable space group")
@@ -139,7 +217,7 @@ def decode_crystal(raw, code, formula, excluded_dois):
     sites = [dict(element=e, fractional=[float(v % 1) for v in coordinates])
              for e, coordinates in zip(elements, zip(*required_axes, strict=True), strict=True)]
     cell = atoms.cell.cellpar().tolist()
-    crystal = dict(formula=formula, space_group=sg.no, setting=sg.setting, cell_A_deg=cell, sites=sites)
+    crystal = dict(formula=canonical_formula(formula), space_group=sg.no, setting=sg.setting, cell_A_deg=cell, sites=sites)
     expanded = expand_ordered_crystal(formula, sg.no, sg.setting, cell, sites)
     validate_geometry(expanded)
     # Regenerating the CIF with the standard ASE setting must preserve each site.
@@ -147,7 +225,8 @@ def decode_crystal(raw, code, formula, excluded_dois):
     right = sorted(zip(expanded.get_chemical_symbols(), (np.round(expanded.get_scaled_positions(), 6) % 1).tolist()))
     if left != right:
         raise Blocked("CIF uses coordinates or symmetry operations outside the standard construction setting")
-    return crystal, dict(doi=doi, temperature_K=temperature, pressure_kPa=pressure,
+    return crystal, dict(doi=doi, bibliography=bibliography, condition_compatibility=condition_status,
+                         cell_formula_units_Z=z, temperature_K=temperature, pressure_kPa=pressure,
                          sample_note=block.get("_pd_spec_description") or block.get("_chemical_name_mineral"))
 
 
@@ -156,15 +235,24 @@ def diffraction_prior(crystal, metadata, code):
     c = crystal
     group, setting = c["space_group"], c["setting"]
     hexagonal = 143 <= group <= 194
-    if group < 16 or not all(abs(a - b) < .0001 for a, b in zip(
-            c["cell_A_deg"][3:], (90, 90, 120 if hexagonal else 90), strict=True)):
-        return None
-    if hexagonal and setting != 1:
-        return None
-    return dict(role="sample", source=dict(doi=metadata["doi"], locator="COD:" + code),
-                formula=c["formula"], space_group=group, setting=setting, cell_A=c["cell_A_deg"][:3],
-                sites=c["sites"], surfaces=[], relative_cell_bound=.015,
-                **({"axis_convention": "hexagonal"} if hexagonal else {}))
+    monoclinic = 3 <= group <= 15
+    alpha, beta, gamma = c["cell_A_deg"][3:]
+    if monoclinic:
+        if setting != 1 or abs(alpha - 90) > .0001 or abs(gamma - 90) > .0001:
+            return None
+        axes = dict(axis_convention="unique_b_fixed_beta", beta_deg=beta)
+    else:
+        expected = (90, 90, 120 if hexagonal else 90)
+        if group < 16 or any(abs(a-b) > .0001 for a,b in zip((alpha,beta,gamma),expected,strict=True)):
+            return None
+        if hexagonal and setting != 1:
+            return None
+        axes = {"axis_convention": "hexagonal"} if hexagonal else {}
+    source = dict(doi=metadata["doi"], locator="COD:" + code)
+    if not metadata["doi"]:
+        source["bibliography"] = metadata["bibliography"]
+    return dict(role="sample", source=source, formula=c["formula"], space_group=group, setting=setting,
+                cell_A=c["cell_A_deg"][:3], sites=c["sites"], surfaces=[], relative_cell_bound=.015, **axes)
 
 
 def store_bytes(folder, name, raw, url):
@@ -173,7 +261,7 @@ def store_bytes(folder, name, raw, url):
     return dict(path=name, sha256=sha256_bytes(raw), origin=url)
 
 
-def recover(folder, *, formula=None, publication=None, cod=(), exclude_cods=(), exclude_dois=()):
+def recover(folder, *, formula=None, publication=None, cod=(), exclude_cods=(), exclude_dois=(), specimen_conditions=None, search_crystals=True):
     """Store public artifacts and conditional parents; retain errors and unresolved links."""
     if formula is not None:
         formula_counts(formula)
@@ -181,6 +269,7 @@ def recover(folder, *, formula=None, publication=None, cod=(), exclude_cods=(), 
     excluded = {bare_doi(value) for value in exclude_dois} | ({publication} if publication else set())
     skipped = {accession(value) for value in exclude_cods}
     requested = list(dict.fromkeys(accession(value) for value in cod))
+    catalog = {}
     if len(requested) > 5:
         raise ValueError("Supply at most five COD accessions per recovery")
     folder.mkdir()
@@ -194,27 +283,159 @@ def recover(folder, *, formula=None, publication=None, cod=(), exclude_cods=(), 
             result["published_links"] = links
         except (URLError, OSError, ValueError, KeyError, TypeError) as exc:
             result["events"].append(dict(stage="original_publication", status="unavailable", reason=str(exc)))
-    if formula and not requested:
+    if search_crystals and formula and not requested:
         try:
-            url, raw, requested = cod_catalog(formula)
+            url, raw, catalog = cod_catalog(formula)
+            requested = list(catalog)
             result["catalog"] = store_bytes(folder, "cod-search.json", raw, url)
         except (URLError, OSError, ValueError, KeyError, TypeError) as exc:
             result["events"].append(dict(stage="cod_discovery", status="unavailable", reason=str(exc)))
-    if not formula:
+    if search_crystals and not formula:
         result["events"].append(dict(stage="cod_discovery", status="needs_formula", reason="Structural search requires a declared composition"))
-    for code in [c for c in dict.fromkeys(requested) if c not in skipped][:5] if formula else []:
+    # Filter source exclusions before spending the inspection budget.
+    eligible = [code for code in requested if code not in skipped
+                and str(catalog.get(code, {}).get("doi", "")).lower() not in excluded]
+    accepted = []
+    for code in eligible[:MAX_COD_INSPECTED] if formula and search_crystals else []:
         url = f"{COD}/{code}.cif"
         try:
             raw = public_bytes(url)
             ref = store_bytes(folder, code + ".cif", raw, url)
-            crystal, meta = decode_crystal(raw, code, formula, excluded)
+            crystal, meta = decode_crystal(raw, code, formula, excluded, specimen_conditions=specimen_conditions)
             prior = diffraction_prior(crystal, meta, code)
-            result["structures"]["cod_" + code] = dict(source=ref, metadata=meta, crystal=crystal, diffraction_prior=prior,
-                scope="different or unverified specimen; ordered-sites prior only")
+            accepted.append((code, dict(source=ref, metadata=meta, crystal=crystal, diffraction_prior=prior,
+                scope="different or unverified specimen; ordered-sites prior only")))
         except (URLError, OSError, ValueError, KeyError, TypeError, Blocked) as exc:
             result["events"].append(dict(stage="cod_structure", accession=code, status="excluded", reason=str(exc)))
+    # Round robin by standard space-group setting, then keep distinct same-group variants.
+    groups = {}
+    for code, row in accepted:
+        c = row["crystal"]
+        groups.setdefault((c["space_group"], c["setting"]), []).append((code, row))
+    diversified = [rows[i] for i in range(max(map(len, groups.values()), default=0))
+                   for rows in groups.values() if i < len(rows)]
+    result["structures"] = {"cod_" + code: row for code, row in diversified[:MAX_COD_SELECTED]}
+    result["selection"] = dict(catalog_eligible=len(eligible), inspected=min(len(eligible), MAX_COD_INSPECTED),
+                               validated=len(accepted), represented_settings=len(groups),
+                               candidate_limit=MAX_COD_SELECTED, inspection_limit=MAX_COD_INSPECTED)
     result["status"] = "references_available" if result["structures"] else "no_eligible_reference"
     write_json_exclusive(folder / "recovery.json", result)
+    return result
+
+
+
+def supplementary_zip(raw, entry, folder, origin, locator, suffix):
+    from zipfile import BadZipFile, ZipFile
+    rows, events = [], []
+    try:
+        with ZipFile(BytesIO(raw)) as z:
+            members = entry.get("members")
+            if not isinstance(members,list) or not 1 <= len(members) <= 12 or len(set(members)) != len(members):
+                raise ValueError("Declare 1–12 distinct archive members for extraction")
+            for number, member in enumerate(members):
+                name = str(member)
+                if name.startswith(("/", "\\")) or ":" in name or ".." in name.replace("\\","/").split("/"):
+                    raise ValueError("Supplementary archive path is outside its declared archive")
+                matches = [info for info in z.infolist() if info.filename == name]
+                member_format = ("vasp" if Path(name).name.lower().startswith(("poscar","contcar"))
+                                 else Path(name).suffix.lower().removeprefix("."))
+                if (len(matches)!=1 or member_format not in ("cif","vasp","xyz")
+                        or matches[0].file_size>1_000_000 or matches[0].flag_bits & 1):
+                    events.append(dict(locator=name, status="excluded", reason="Missing, ambiguous, unsupported or oversized member"))
+                    continue
+                with z.open(matches[0]) as item:
+                    chunk = item.read(1_000_001)
+                if len(chunk) != matches[0].file_size:
+                    raise ValueError("Invalid bounded archive member size")
+                receipt = store_bytes(folder,f"coordinate_{number:02}." + member_format,chunk,origin)
+                rows.append(dict(kind="reported_coordinate_file", scope="unverified structural reference",
+                                 locator=name, format=member_format, artifact=receipt))
+    except (BadZipFile, RuntimeError) as exc:
+        events.append(dict(status="excluded", reason=str(exc)))
+    return rows, events
+
+
+def supplementary_pdf(raw, entry, folder, origin, locator, suffix):
+    rows, events = [], []
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise Blocked("Install the common supplementary extra for PDF text extraction") from exc
+    pdf = PdfReader(BytesIO(raw))
+    pages = entry.get("pages")
+    if (not isinstance(pages,list) or not 1 <= len(pages) <= 8 or len(set(pages)) != len(pages)
+            or any(type(k) is not int or not 1 <= k <= len(pdf.pages) for k in pages)):
+        raise ValueError("Declare 1–8 distinct valid one-based PDF page numbers")
+    for page in pages:
+        contents = pdf.pages[page-1].get_contents()
+        if contents and len(contents.get_data()) > 3_000_000:
+            events.append(dict(page=page, status="excluded", reason="Expanded page stream exceeds bound"))
+            continue
+        plain = pdf.pages[page-1].extract_text(extraction_mode="layout")
+        if len(plain) > 200_000:
+            events.append(dict(page=page,status="excluded",reason="Extracted PDF text exceeds bound"))
+            continue
+        text_bytes = plain.encode("utf8")
+        pointer = store_bytes(folder,f"page_{page:04}.txt",text_bytes,origin)
+        lines = [dict(line=i, reported_text=line) for i,line in enumerate(plain.splitlines(),1)
+                 if re.search(r"\d",line) and len(line.split()) >= 2][:128]
+        rows.append(dict(kind="reported_table_text_proposal", page=page, table_locator=locator, artifact=pointer,
+                         numeric_lines=lines, status="needs_review" if lines else "no_machine_readable_table",
+                         note="Units and uncertainty remain literal text; verify row, column and symbols against the PDF"))
+    return rows, events
+
+
+def supplementary_table(raw, entry, folder, origin, locator, suffix):
+    from csv import DictReader
+    from io import StringIO
+    rows, events = [], []
+    table = DictReader(StringIO(raw.decode("utf-8-sig"), newline=""), delimiter="," if suffix==".csv" else "\t")
+    if not table.fieldnames or not {"parameter","value","unit","uncertainty"} <= set(table.fieldnames):
+        events.append(dict(status="structured_table_unresolved",reason="Column semantics were not declared"))
+    else:
+        for index, row in enumerate(table,2):
+            if index > 129:
+                events.append(dict(status="truncated",reason="Tabular row budget reached"))
+                break
+            rows.append(dict(kind="directly_reported_unverified", table_locator=locator, line=index,
+                             **{k:row[k] for k in ("parameter","value","unit","uncertainty")}))
+    return rows, events
+
+
+def supplement_proposals(root, destination, manifest):
+    """Preserve exact source bytes and bounded text/coordinate proposals for separate review."""
+    from .contracts import fields
+    from .experimental_evidence import checked_bytes
+
+    fields(manifest, "sources")
+    entries = manifest["sources"]
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 8:
+        raise ValueError("Supply 1–8 cited supplementary sources")
+    destination.mkdir()
+    receipts = []
+    for index, entry in enumerate(entries):
+        opt = entry.keys() & {"pages", "members"}
+        fields(entry, "file", "sha256", "origin", "doi", "locator", *opt)
+        filename = Path(string(entry["file"]))
+        path = (root/filename).resolve(strict=True)
+        if filename.is_absolute() or not path.is_relative_to(root.resolve()) or not path.is_file():
+            raise ValueError("Supplementary files must be contained by the manifest directory")
+        locator, origin = [string(entry[k]) for k in ("locator","origin")]
+        publication = bare_doi(entry["doi"]) if entry["doi"] else None
+        raw = checked_bytes(path, entry["sha256"], 24 * 1024 * 1024)
+        suffix = path.suffix.lower()
+        folder = destination / f"source_{index:02}"
+        folder.mkdir()
+        source = store_bytes(folder, "original" + suffix, raw, origin)
+        extractor = {".zip": supplementary_zip, ".pdf": supplementary_pdf,
+                     ".csv": supplementary_table, ".tsv": supplementary_table}.get(suffix)
+        if extractor is None:
+            raise ValueError("Supplementary sources support ZIP, PDF, CSV or TSV")
+        rows, events = extractor(raw,entry,folder,origin,locator,suffix)
+        receipts.append(dict(doi=publication, locator=locator, source=source, directory=folder.name, proposals=rows,
+                             events=events, review_status="unreviewed", admitted_parameters=[]))
+    result = dict(sources=receipts, status="review_required", execution_authorization=[])
+    write_json_exclusive(destination/"proposals.json",result)
     return result
 
 
@@ -250,6 +471,8 @@ def merge_description(declared, recovered):
     """Keep provided fields; inherit missing sites only within the declared cell setting."""
     import numpy as np
 
+    if "sites" in declared and not {"space_group", "setting", "cell_A_deg"} <= declared.keys():
+        raise Blocked("User sites require an explicit space group, setting and cell; no database basis is substituted")
     for key in ("space_group", "setting"):
         if key in declared and declared[key] != recovered[key]:
             raise Blocked("Independent crystal disagrees with the declared " + key)
@@ -267,8 +490,7 @@ def literature_candidates(out, declared, structures, source):
     from .experimental_models import export
 
     candidates, failures = {}, {}
-    supplied = {"formula", "space_group", "setting", "cell_A_deg", "sites"}
-    records = {"declared_crystal": dict(crystal=declared, source=source)} if declared.keys() == supplied else structures
+    records = {"declared_crystal": dict(crystal=declared, source=source)} if declared.keys() == CRYSTAL_FIELDS else structures
     for key, row in records.items():
         try:
             description = merge_description(declared, row["crystal"])
@@ -293,6 +515,36 @@ def literature_candidates(out, declared, structures, source):
     return candidates, failures
 
 
+
+def construct_defects(out, spec, parents):
+    from .atomistic_contract import source_bytes
+    from .configuration_geometry import structure
+    from .experimental_models import export, oxide_defect_candidates
+    from .contracts import fields
+
+    fields(spec, "parent_candidate", "plan")
+    key = string(spec["parent_candidate"])
+    if key not in parents:
+        raise Blocked("Explicit defect plan does not identify a constructed ordered host")
+    parent = parents[key]
+    raw = source_bytes(out, parent)
+    atoms = structure(raw, "vasp", [True,True,True])
+    candidates, summary = oxide_defect_candidates(atoms,spec["plan"])
+    folder = out/"defect-candidates"
+    folder.mkdir()
+    result = {}
+    for i,(candidate,mapped) in enumerate(candidates):
+        name = f"defect_{i:02}"
+        receipt = export(folder,name,candidate,raw,[],dict(kind="reference"))
+        receipt["formats"] = portable_bulk_formats(folder/receipt["path"],out)
+        receipt["path"] = "defect-candidates/" + receipt["path"]
+        kept = mapped.pop("generated_to_supercell_0based")
+        receipt.update(mapped, output_to_supercell_index_0based=[kept[k] for k in receipt["output_to_generated_index_0based"]],
+                       parent_candidate=key, parent_sha256=parent["sha256"], qualification="exploratory_geometry_only",
+                       scientifically_qualified_for_dft=False, execution_authorization=[])
+        result[name] = receipt
+    return dict(parent=key, parent_sha256=parent["sha256"], candidates=result, enumeration=summary)
+
 def arguments(commands):
     action = commands.add_parser("recover-structure", help="Complete a crystal description using public crystal records")
     action.add_argument("--formula")
@@ -301,6 +553,8 @@ def arguments(commands):
     action.add_argument("--cod", action="append", default=[])
     action.add_argument("--exclude-cod", action="append", default=[])
     action.add_argument("--exclude-doi", action="append", default=[])
+    action.add_argument("--defect-plan", type=Path)
+    action.add_argument("--supplement-manifest", type=Path)
     action.add_argument("--out", type=Path, required=True)
 
 
@@ -325,13 +579,32 @@ def cli(args):
         source = store_bytes(out, "user-description.txt", raw, "user description")
     elif args.formula:
         source = dict(origin="explicit command-line formula")
-    recovered = recover(out / "recovery", formula=declared.get("formula"), publication=args.publication_doi,
-                        cod=args.cod, exclude_cods=args.exclude_cod, exclude_dois=args.exclude_doi)
-    candidates, failures = literature_candidates(out, declared, recovered["structures"], source)
-    needed = ["formula"] if not declared.get("formula") else ["source_bound_ordered_sites"] if not candidates else []
+    complete = declared.keys() == CRYSTAL_FIELDS
+    blocked_basis = "sites" in declared and not {"space_group", "setting", "cell_A_deg"} <= declared.keys()
+    recovered = {} if complete or blocked_basis else recover(
+        out / "recovery", formula=declared.get("formula"), publication=args.publication_doi,
+        cod=args.cod, exclude_cods=args.exclude_cod, exclude_dois=args.exclude_doi)
+    candidates, failures = literature_candidates(out, declared, recovered.get("structures", {}), source)
+    needed = (sorted({"space_group", "setting", "cell_A_deg"} - declared.keys()) if blocked_basis else
+              ["formula"] if not declared.get("formula") else ["source_bound_ordered_sites"] if not candidates else [])
     result = dict(status="exploratory_candidates" if candidates else "needs_evidence", candidate_count=len(candidates),
-                  candidates=candidates, excluded=failures, missing=needed, recovery="recovery/recovery.json",
+                  candidates=candidates, excluded=failures, missing=needed, recovery="recovery/recovery.json" if recovered else None,
                   scientifically_qualified_for_dft=False, execution_authorization=[], production_status="AWAITING_APPROVAL")
+    if getattr(args, "supplement_manifest", None):
+        manifest_path = args.supplement_manifest.resolve(strict=True)
+        manifest_bytes = bounded_bytes(manifest_path)
+        supplement_proposals(manifest_path.parent,out/"supplementary",decode(manifest_bytes))
+        result["supplementary"] = dict(input=store_bytes(out,"supplement-manifest.json",manifest_bytes,"source manifest"),
+                                       report="supplementary/proposals.json", review_status="unreviewed")
+    if getattr(args, "defect_plan", None):
+        plan_bytes = bounded_bytes(args.defect_plan)
+        result["defect_input"] = store_bytes(out, "defect-plan.json", plan_bytes, "user supplied defect assumptions")
+        try:
+            result["defects"] = construct_defects(out, decode(plan_bytes), candidates)
+        except Blocked as exc:
+            result["defects"] = dict(outcome="abstained", reason=str(exc), candidates={})
+        if not result["defects"]["candidates"]:
+            result["status"] = "needs_evidence"
     write_json_exclusive(out / "result.json", result)
     print(json.dumps({k:result[k] for k in ("status", "candidate_count", "missing", "production_status")}))
-    return 0 if candidates else 2
+    return 0 if result["status"] == "exploratory_candidates" else 2

@@ -53,7 +53,13 @@ def reviewed_diffraction(raw, settings):
         raise ValueError("Supply 1–40 published diffraction lines")
     families = set()
     for row in peaks:
-        fields(row, "d_A", "uncertainty_d_A", "reflection_family")
+        intensity = row.keys() & {"integrated_intensity", "uncertainty_intensity"}
+        fields(row, "d_A", "uncertainty_d_A", "reflection_family", *intensity)
+        if intensity:
+            if len(intensity) != 2:
+                raise ValueError("Integrated intensity requires its own uncertainty")
+            number(row["integrated_intensity"], 0, 1e12)
+            number(row["uncertainty_intensity"], 0, 1e12)
         family = identifier(row["reflection_family"])
         if family in families:
             raise ValueError("Publish one observation per diffraction family")
@@ -70,11 +76,11 @@ def measures(acquisition, raw, settings):
 
     method = acquisition["modality"]
     representation = acquisition["representation"]
-    if method in ("hrtem", "stem"):
+    if method in ("hrtem", "stem", "haadf_stem"):
         if representation not in ("published_figure", "instrument_data"):
             raise ValueError("Projected-period FFT requires a calibrated raster")
         result = lattice(raw, settings)
-        if method == "stem":
+        if method in ("stem", "haadf_stem"):
             result.update(scope="projected STEM image periods and directions",
                           coordinate_reconstruction="unresolved",
                           interpretation_limit="Image contrast does not assign elements or recover atomic columns in depth")
@@ -92,14 +98,14 @@ def measures(acquisition, raw, settings):
 
 
 def constraints_for(key, modality, result):
-    if modality in ("xrd", "hrtem", "stem"):
+    if modality in ("xrd", "hrtem", "stem", "haadf_stem"):
         rows = result["peaks"] if modality == "xrd" else result["fringes"]
         kind = "diffraction_spacing" if modality == "xrd" else "fringe_spacing"
         return {f"{key}/{i}": dict(kind=kind, value=row["d_A"], uncertainty=row["uncertainty_d_A"], units="A",
                                    **(dict(roi=row["roi"], normal_deg=row["projected_normal_deg"],
                                            uncertainty_normal_deg=row["uncertainty_projected_normal_deg"])
                                       if kind == "fringe_spacing" else
-                                       {name: row[name] for name in ("reflection_family", "uncertainty_budget") if name in row}))
+                                       {name: row[name] for name in ("reflection_family", "uncertainty_budget", "integrated_intensity", "uncertainty_intensity") if name in row}))
                 for i, row in enumerate(rows) if "d_A" in row}
     if modality == "stem_eds":
         rows = result["thresholds"]
@@ -210,7 +216,7 @@ def read_plan(case_path, plan_path):
         request = plan["initial_hypotheses"]
         if not isinstance(request, dict):
             raise ValueError("Expected an initial hypothesis request")
-        optional_request = [key for key in ("holdout_peaks", "fringe_bindings", "orientation_pairs") if key in request]
+        optional_request = [key for key in ("holdout_peaks", "fringe_bindings", "orientation_pairs", "element_bindings", "intensity_evidence") if key in request]
         fields(request, "measurement", "sample_formula", "prototypes", *optional_request)
         identifier(request["measurement"])
         if plan["references"] != {} or plan["candidates"] != []:
@@ -253,7 +259,7 @@ def admitted_fringe_checks(bindings, prototypes, records, constraints):
             number(check["model_sigma"], -1e-30, 50)
             row = constraints.get(constraint_key)
             record = records.get(row["measurement"]) if row else None
-            if (not record or record["acquisition"]["modality"] not in ("hrtem", "stem")
+            if (not record or record["acquisition"]["modality"] not in ("hrtem", "stem", "haadf_stem")
                     or row["kind"] != "fringe_spacing" or row["measurement_sha256"] != record["sha256"]):
                 raise Blocked("Requested fringe is absent or lacks an admitted measurement binding: " + constraint_key)
     return bindings
@@ -269,6 +275,19 @@ def initial_candidates(out, request, specimen, recorded, constraints):
     try:
         fringe = admitted_fringe_checks(request.get("fringe_bindings", {}), request["prototypes"],
                                        recorded, constraints)
+        element = request.get("element_bindings", {})
+        if not isinstance(element, dict) or not element.keys() <= request["prototypes"].keys():
+            raise ValueError("Element bindings must name registered prototypes")
+        for name, checks in element.items():
+            if request["prototypes"][name]["role"] != "sample" or not isinstance(checks,list) or not 1 <= len(checks) <= 4:
+                raise ValueError("Bind 1–4 elemental observations per sample prototype")
+            for check in checks:
+                fields(check, "constraint", "modeled_elements")
+                row = constraints.get(check["constraint"], {})
+                measured = recorded.get(row.get("measurement"), {})
+                if (row.get("kind") != "element_distribution" or
+                        row.get("measurement_sha256") != measured.get("sha256")):
+                    raise Blocked("Element binding requires a measured EDS record")
         orientation = request.get("orientation_pairs", {})
         if not isinstance(orientation, dict) or not orientation.keys() <= fringe.keys():
             raise ValueError("Orientation pairs must name a prototype with admitted fringe bindings")
@@ -281,14 +300,15 @@ def initial_candidates(out, request, specimen, recorded, constraints):
     excluded_dois = {doi.lower() for doi in [*dois, publication.get("doi", "")]}
     initial, proposals, references = generate(
         out, request["prototypes"], selected, sample_formula=request["sample_formula"], excluded_dois=excluded_dois,
-        holdout=request.get("holdout_peaks", []))
+        holdout=request.get("holdout_peaks", []), intensity_evidence=request.get("intensity_evidence"))
     initial.update(measurement=key, measurement_sha256=record["sha256"], raw_source=artifact)
-    if fringe:
+    if fringe or element:
+        initial["element_bindings"] = element
         initial["fringe_bindings"] = fringe
         initial["fringe_scope"] = "Projected spacing screen of the XRD fit using declared indexing; no depth or unique orientation inference"
         for proposal in proposals:
             name = proposal["recipe"]["reference"]
-            checks = fringe.get(name, [])
+            checks = [*fringe.get(name, []), *element.get(name, [])]
             proposal["checks"] = [*proposal["checks"], *checks]
             if name in orientation:
                 proposal["orientation_pair"] = orientation[name]
@@ -364,11 +384,13 @@ MEASUREMENT_INPUTS = {
     "xrd": ("wavelength_A", "wavelength_sigma_A", "angle_sigma_deg", "min_prominence",
             "separation_samples", "fit_half_window", "max_peaks", "curve", "radiation", "instrument"),
     "hrtem": ("calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles"),
+    "haadf_stem": ("calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles"),
     "stem": ("calibration", "rois", "d_range_nm", "minimum_peak_to_median", "minimum_cycles"),
     "stem_eds": ("elements", "panels", "thresholds_q95", "registration", "registration_sigma_px"),
     "particle_size": ("calibration", "fields", "min_area_px", "threshold_delta"),
 }
-SPECIMEN_INPUTS = frozenset(("sample_id", "batch_id", "state", "formula", "publication_identity"))
+SPECIMEN_INPUTS = frozenset(("sample_id", "batch_id", "state", "formula", "publication_identity",
+                            "measurement_conditions"))
 ANALYSIS_CONTROLS = frozenset(("min_prominence", "separation_samples", "fit_half_window", "max_peaks",
                               "rois", "minimum_peak_to_median", "minimum_cycles", "peaks_per_roi"))
 SUPPLEMENT_TYPES = frozenset(("user_provided", "original_literature", "independent_database", "user_approved_assumption"))
@@ -402,6 +424,9 @@ def check_supplement(kind, ref, doc, artifact_sha):
             if not re.fullmatch(r"10\.\d{4,9}/\S+", string(value["doi"])):
                 raise ValueError("Publication identity requires a bare DOI")
             known(value["sample_label"], "publication sample label")
+        elif key == "measurement_conditions":
+            from .structure_recovery import condition_comparison
+            condition_comparison(value, None, None)
         else:
             known(value, key)
     if kind != "user_approved_assumption":
@@ -477,7 +502,7 @@ def intake_measurement(acquisition, raw, settings):
     if modality == "xrd" and representation == "instrument_data":
         settings = {"curve": None, **settings}
     missing = sorted(required - settings.keys())
-    if modality in ("hrtem", "stem") and representation in ("instrument_data", "published_figure"):
+    if modality in ("hrtem", "stem", "haadf_stem") and representation in ("instrument_data", "published_figure"):
         preview = image_intake(raw, settings, missing)
         if preview is not None:
             return preview
@@ -494,7 +519,7 @@ def intake_measurement(acquisition, raw, settings):
         return dict(method="raster_dimensions", shape_px=list(image.shape)), missing, False, {}
     if missing and representation == "instrument_data":
         return dict(method="acquisition_bytes_verified"), missing, False, {}
-    if modality in ("hrtem", "stem"):
+    if modality in ("hrtem", "stem", "haadf_stem"):
         settings = {"peaks_per_roi": 1, **settings}
     return measures(acquisition, raw, settings), [], True, settings
 
@@ -523,6 +548,7 @@ def intake_model_requirements(modality, specimen, prototypes, constraints):
             [] if constraints else ["calibrated_diffraction_spacings"])
     requirements = {
         "hrtem": ("calibrated_fringe_spacings", "indexed_fringe_assignment", "independent_depth_constraints"),
+        "haadf_stem": ("calibrated_fringe_spacings", "indexed_fringe_assignment", "independent_depth_constraints"),
         "stem": ("calibrated_fringe_spacings", "indexed_fringe_assignment", "independent_depth_constraints"),
         "stem_eds": ("registered_element_distribution", "phase_identity", "three_dimensional_interface_registration"),
         "particle_size": ("calibrated_particle_distribution", "phase_identity", "internal_structure"),
@@ -543,34 +569,37 @@ def recovery_questions(modality, missing_for_measurement, missing_model):
     if identity:
         questions.append(dict(fields=identity, reason="These identify the sample scope and eligible structural priors.",
                               question="What are the sample label, preparation state and composition for the missing fields?"))
+    if modality == "xrd" and "independent_ordered_site_prior" in missing_model and not identity:
+        questions.append(dict(fields=["independent_ordered_site_prior"],
+            reason="Peak positions constrain the lattice, while ordered site coordinates are needed to test a structural hypothesis.",
+            question="Can you share an independent CIF, COD accession, or source reporting ordered sites and the cell setting for a compatible phase?"))
     if modality != "xrd" and not questions and missing_model:
         questions.append(dict(fields=missing_model, reason="A projected observation alone leaves three-dimensional alternatives.",
                               question="Is there calibrated diffraction or independent structural evidence from this specimen?"))
     return questions[:2]
 
 
-def recover_intake(out, data, provenance, recovery):
+def recover_intake(out, data, provenance, recovery, *, search_crystals=True):
     from .structure_recovery import recover
 
     specimen = data["specimen"]
     report = recover(out / "recovery", formula=specimen.get("formula"),
-                     publication=specimen.get("publication_identity", {}).get("doi"), **recovery)
+                     publication=specimen.get("publication_identity", {}).get("doi"),
+                     specimen_conditions=specimen.get("measurement_conditions"), search_crystals=search_crystals, **recovery)
     if not data["prototypes"]:
         for key, row in report["structures"].items():
             if row["diffraction_prior"] is not None:
                 data["prototypes"][key] = row["diffraction_prior"]
                 provenance["prototypes/" + key] = [dict(kind="independent_database", source=dict(row["source"], path="recovery/" + row["source"]["path"]),
-                    verification="ordered_cif_and_formula_consistent", scope=row["scope"])]
+                    verification="ordered_cif_and_formula_consistent", scope=row["scope"],
+                    condition_compatibility=row["metadata"]["condition_compatibility"])]
     raw = (out / "recovery/recovery.json").read_bytes()
     return dict(path="recovery/recovery.json", sha256=sha256_bytes(raw), status=report["status"])
 
 
-def run_intake(path, output, *, recovery=None):
-    """Observe one acquisition and optionally build an exploratory XRD hypothesis."""
-    path = Path(path).resolve(strict=True)
-    manifest_raw = bounded_bytes(path)
-    doc = decode(manifest_raw)
-    extra = ["holdout_peaks"] if isinstance(doc, dict) and "holdout_peaks" in doc else []
+def observe_intake(path, doc, key):
+    """Measure a single hash-bound acquisition without source retrieval or construction."""
+    extra = doc.keys() & {"holdout_peaks", "intensity_evidence"}
     fields(doc, "schema", "artifact", "modality", "representation", "supplements", *extra)
     if extra and doc["modality"] != "xrd":
         raise ValueError("Peak holdout is supported for diffraction intake only")
@@ -578,9 +607,6 @@ def run_intake(path, output, *, recovery=None):
         raise ValueError("Expected an exploratory characterization intake")
     if doc["modality"] not in MODALITIES or doc["representation"] not in REPRESENTATIONS:
         raise ValueError("Unknown modality or representation")
-    out = Path(output).resolve()
-    if out.is_relative_to(path.parent):
-        raise ValueError("Choose a fresh output path outside the input directory")
     artifact = doc["artifact"]
     raw = intake_artifact(path.parent, artifact)
     data, provenance = intake_supplements(path.parent, doc["supplements"], artifact["sha256"])
@@ -598,14 +624,32 @@ def run_intake(path, output, *, recovery=None):
     record["sha256"] = sha256_json(record)
     constraints = {}
     if physical_units:
-        for key, row in constraints_for("observed", doc["modality"], values).items():
-            constraints[key] = dict(row, measurement="observed", measurement_sha256=record["sha256"],
+        for name, row in constraints_for(key, doc["modality"], values).items():
+            constraints[name] = dict(row, measurement=key, measurement_sha256=record["sha256"],
                                     raw_source=artifact, evidence_class="measured_constraint",
                                     applicability="one acquisition; supplement metadata as declared")
+            if row["kind"] == "fringe_spacing":
+                constraints[name].update(acquisition=key, calibration=values["calibration"])
+    return data, provenance, record, constraints, missing
+
+
+def run_intake(path, output, *, recovery=None):
+    """Observe one acquisition or screen a declared same-specimen group."""
+    path = Path(path).resolve(strict=True)
+    manifest_raw = bounded_bytes(path)
+    doc = decode(manifest_raw)
+    out = Path(output).resolve()
+    if out.is_relative_to(path.parent):
+        raise ValueError("Choose a fresh output path outside the input directory")
+    if doc.get("schema") == "sbq123-characterization-intake/2":
+        return multimodal_intake(path.parent, out, doc, sha256_bytes(manifest_raw), recovery)
+    data, provenance, record, constraints, missing = observe_intake(path, doc, "observed")
+    error, artifact = record["error"], doc["artifact"]
     out.mkdir()
     published = False
     try:
-        recovered = recover_intake(out, data, provenance, recovery) if recovery is not None and not error else None
+        recovered = (recover_intake(out, data, provenance, recovery, search_crystals=not data["prototypes"])
+                     if recovery is not None and not error else None)
         missing_model = intake_model_requirements(doc["modality"], data["specimen"], data["prototypes"], constraints)
         model = dict(outcome="abstained", reason_code="measurement_blocked" if error else
                      "missing_model_inputs" if doc["modality"] == "xrd" else "unsupported_single_acquisition_model",
@@ -614,7 +658,7 @@ def run_intake(path, output, *, recovery=None):
         if doc["modality"] == "xrd" and constraints and not missing_model:
             model, candidates = initial_candidates(
                 out, dict(measurement="observed", sample_formula=data["specimen"]["formula"], prototypes=data["prototypes"],
-                          holdout_peaks=doc.get("holdout_peaks", [])),
+                          holdout_peaks=doc.get("holdout_peaks", []), intensity_evidence=doc.get("intensity_evidence")),
                 data["specimen"], {"observed": record}, constraints)
             if model["outcome"] == "abstained":
                 model["reason_code"] = "insufficient_indexed_evidence"
@@ -648,11 +692,193 @@ def run_intake(path, output, *, recovery=None):
     return body
 
 
+
+def intake_binding(root, binding_ref):
+    from .experimental_evidence import specimen_identity
+
+    binding = {}
+    if binding_ref is not None:
+        binding = decode(intake_artifact(root, binding_ref, 65536))
+        fields(binding, "specimen", "acquisition_sha256", "source_locator")
+        specimen = binding["specimen"]
+        # The user may declare a local specimen without a batch for exploration.
+        optional_specimen = specimen.keys() & {"publication_identity", "batch_id"}
+        fields(specimen, "sample_id", "state", "precursors", "treatments", *optional_specimen)
+        if specimen.get("batch_id") or specimen.get("publication_identity"):
+            specimen_identity(specimen)
+        else:
+            known(specimen["sample_id"], "exploratory sample label")
+            known(specimen["state"], "exploratory treatment state")
+            if not isinstance(specimen["precursors"], list) or not specimen["precursors"]:
+                raise ValueError("Supply declared precursor identities")
+            for precursor in specimen["precursors"]:
+                known(precursor, "exploratory precursor")
+            if not isinstance(specimen["treatments"], list):
+                raise ValueError("Supply declared treatments")
+            for treatment in specimen["treatments"]:
+                fields(treatment, "operation", "conditions")
+                known(treatment["operation"], "exploratory treatment")
+                known(treatment["conditions"], "exploratory treatment conditions")
+        known(binding["source_locator"], "specimen linkage locator")
+    return binding
+
+
+def collect_multimodal(root, entries, binding):
+    from .structure_recovery import formula_counts
+
+    all_constraints, records, inputs, observed, leads, conflicts = {}, {}, {}, {}, {}, []
+    for key, ref in entries.items():
+        identifier(key)
+        item = decode(intake_artifact(root, ref, 65536))
+        path = (root / ref["file"]).resolve()
+        data, provenance, record, constraints, missing = observe_intake(path, item, key)
+        leads[key] = (data, provenance, item)
+        records[key] = record
+        all_constraints.update(constraints)
+        inputs[key] = dict(manifest=ref, supplied_specimen=data["specimen"], parameter_provenance=provenance,
+                           missing_for_measurement=missing)
+        reported = data["specimen"]
+        expected = binding.get("specimen", {})
+        for field in {"sample_id","state","batch_id","publication_identity"} & reported.keys() & expected.keys():
+            if reported[field] != expected[field]:
+                conflicts.append(dict(acquisition=key, field=field, declared=expected[field], reported=reported[field]))
+        identity = dict(precursors=None, treatments=None, state=None, sample_id=None) | expected
+        identity.update({field: reported[field] for field in reported.keys() & identity.keys()})
+        if "publication_identity" in reported:
+            identity["publication_identity"] = reported["publication_identity"]
+        if "batch_id" in reported:
+            identity["batch_id"] = reported["batch_id"]
+        observed[key] = dict(acquisition=record["acquisition"] | dict(id=key, specimen=identity,
+                              review=dict(source_locator=binding.get("source_locator", "unbound exploratory observation"))))
+    hashes = {k: row["acquisition"]["artifact"]["sha256"] for k, row in records.items()}
+    if binding and (binding["acquisition_sha256"] != hashes or len(set(hashes.values())) != len(hashes)):
+        conflicts.append(dict(field="acquisition_sha256", reason="Specimen linkage must identify every distinct original acquisition"))
+    formulas = {key: formula_counts(d["specimen"]["formula"]) for key,(d,_,_) in leads.items()
+                if "formula" in d["specimen"]}
+    if formulas and any(value != next(iter(formulas.values())) for value in formulas.values()):
+        conflicts.append(dict(field="formula", reason="Declared compositions disagree", acquisitions=formulas))
+    relationships = comparisons(observed, all_constraints, shared_inventory=bool(binding))
+    if not binding:
+        for relation in relationships:
+            if relation["outcome"] == "COMPATIBLE":
+                relation.update(outcome="UNCERTAIN", recommended_next_action="Document the acquisition-level specimen linkage")
+    conflict = bool(conflicts) or any(row["outcome"] == "CONFLICTED" for row in relationships)
+    linked = bool(binding) and not conflict and all(row["outcome"] == "COMPATIBLE" for row in relationships)
+    return leads, records, inputs, all_constraints, relationships, conflicts, conflict, linked
+
+
+def joint_intake_candidates(request, out, leads, records, inputs, all_constraints, binding, recovery):
+    from .structure_recovery import portable_bulk_formats
+
+    candidates, recovered, missing, questions = {}, None, [], []
+    initial = dict(outcome="abstained", reason="Missing joint construction inputs")
+    opt = request.keys() & {"fringe_bindings","orientation_pairs","element_bindings","intensity_evidence"}
+    fields(request, "measurement", *opt)
+    key = identifier(request["measurement"])
+    if key not in records or records[key]["acquisition"]["modality"] != "xrd":
+        raise ValueError("Joint construction requires a named XRD acquisition")
+    data, provenance, item = leads[key]
+    data["specimen"] = binding["specimen"] | data["specimen"]
+    recovered = (recover_intake(out, data, provenance, recovery, search_crystals=not data["prototypes"])
+                 if recovery is not None and not records[key]["error"] else None)
+    primary = {name: row for name,row in all_constraints.items() if row["measurement"] == key}
+    missing = intake_model_requirements("xrd", data["specimen"], data["prototypes"], primary)
+    questions = recovery_questions("xrd", inputs[key]["missing_for_measurement"], missing)
+    if not missing:
+        initial, candidates = initial_candidates(out, dict(request, sample_formula=data["specimen"]["formula"],
+            prototypes=data["prototypes"], holdout_peaks=item.get("holdout_peaks", [])),
+            data["specimen"], records, all_constraints)
+        for candidate in candidates.values():
+            candidate["qualification"].update(scientifically_qualified_for_dft=False, execution_authorization=[])
+            if candidate.get("geometry") and candidate["recipe"]["kind"] == "reference":
+                geometry = candidate["geometry"]
+                geometry["formats"] = portable_bulk_formats(out / geometry["path"], out)
+            candidate["parameter_provenance"] = [
+                source for parent in candidate.get("parents", ()) for source in provenance.get("prototypes/" + parent["id"], ())]
+    return initial, candidates, recovered, missing, questions
+
+
+def spatial_registration(root, ref, records):
+    """Record independently reviewed 2D image registration without inferring depth."""
+    import numpy as np
+    from .measurement_images import number
+
+    if ref is None:
+        return []
+    payload = decode(intake_artifact(root,ref,65536))
+    fields(payload,"registrations")
+    rows=payload["registrations"]
+    if not isinstance(rows,list) or not 1<=len(rows)<=12:
+        raise ValueError("Supply 1–12 independently assessed spatial relationships")
+    reviewed = approved("experimental_spatial_registration",ref["sha256"])
+    results=[]
+    for row in rows:
+        fields(row,"from","to","raw_sha256","affine_px","rms_residual_px","locator")
+        first,second=identifier(row["from"]),identifier(row["to"])
+        if first==second or any(key not in records or records[key]["acquisition"]["modality"] not in
+                               ("hrtem","stem","haadf_stem","stem_eds") for key in (first,second)):
+            raise Blocked("Spatial registration requires distinct measured image acquisitions")
+        hashes=[records[key]["acquisition"]["artifact"]["sha256"] for key in (first,second)]
+        if row["raw_sha256"] != hashes:
+            raise Blocked("Spatial registration is bound to different image artifacts")
+        matrix=np.asarray(row["affine_px"],dtype=float)
+        if matrix.shape!=(2,3) or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix[:,:2]))<1e-9:
+            raise ValueError("Expected an invertible 2D affine map in pixels")
+        number(row["rms_residual_px"],0,1e4)
+        string(row["locator"])
+        results.append(dict(status="reviewed_projected_registration" if reviewed else "pending_independent_review",
+                            scope="2D raster correspondence", detail=row, evidence=ref))
+    return results
+
+
+def multimodal_intake(root, out, doc, intake_sha, recovery):
+    """Use independent modality receipts and a separate specimen linkage to permit joint screening."""
+    optional = doc.keys() & {"specimen_binding", "initial_hypotheses", "spatial_registration"}
+    fields(doc, "schema", "acquisitions", *optional)
+    entries = doc["acquisitions"]
+    if not isinstance(entries, dict) or not 2 <= len(entries) <= 12:
+        raise ValueError("Supply 2–12 named acquisition manifests")
+    binding_ref = doc.get("specimen_binding")
+    binding = intake_binding(root, binding_ref)
+    leads, records, inputs, all_constraints, relationships, conflicts, conflict, linked = collect_multimodal(root,entries,binding)
+    registration = spatial_registration(root,doc.get("spatial_registration"),records)
+    out.mkdir()
+    published = False
+    try:
+        candidates, recovered, missing, questions = {}, None, [], []
+        reason = "Conflicting acquisition evidence" if conflict else "Same-specimen linkage unresolved" if not linked else None
+        initial = dict(outcome="abstained", reason=reason or "No requested XRD-anchored construction")
+        if not linked:
+            missing = ["same_specimen_and_treatment_linkage"]
+            questions = [dict(fields=missing, reason=reason, question="Can you provide acquisition identifiers and a traceable record that links them to one specimen and treatment?")]
+        request = doc.get("initial_hypotheses")
+        if request is not None and linked:
+            initial, candidates, recovered, missing, questions = joint_intake_candidates(
+                request,out,leads,records,inputs,all_constraints,binding,recovery)
+        body = dict(schema="sbq123-characterization-intake-result/2", intake_sha256=intake_sha,
+                    status="BLOCKED" if conflict else "OBSERVED", reason=reason, specimen_linkage=binding_ref,
+                    identity_status="declared_unverified" if linked else "unresolved",
+                    evidence_relationships=relationships, contradictions=conflicts,
+                    acquisition_inputs=inputs, measurements=records, constraints=all_constraints,
+                    pooled_constraints=sorted(all_constraints) if linked else [],
+                    registered_spatial_relationships=[row for row in registration if linked and row["status"]=="reviewed_projected_registration"],
+                    spatial_registration_assessment=registration,
+                    initial_hypotheses=initial, candidates=candidates, recovery=recovered, next_questions=questions,
+                    missing_for_measurement=[f"{key}/{field}" for key,row in inputs.items() for field in row["missing_for_measurement"]],
+                    missing_for_model=missing, scientifically_qualified_for_dft=False,
+                    execution_authorization=[], production_status="AWAITING_APPROVAL")
+        write_json_exclusive(out / "result.json", body)
+        published = True
+    finally:
+        if not published:
+            rmtree(out)
+    return body
+
 def arguments(commands):
     action = commands.add_parser("characterize", help="Measure admitted experiments and evaluate structural alternatives")
     mode = action.add_mutually_exclusive_group(required=True)
     mode.add_argument("--case", type=Path)
-    mode.add_argument("--intake", type=Path, help="One hash-bound acquisition for exploratory measurement and modeling")
+    mode.add_argument("--intake", type=Path, help="Hash-bound single or multi-acquisition exploratory intake")
     action.add_argument("--plan", type=Path)
     action.add_argument("--out", required=True, type=Path)
     action.add_argument("--recover", action="store_true", help="Search public records for missing exploratory inputs")
@@ -674,7 +900,7 @@ def cli(args):
             raise ValueError("Exploratory intake cannot be combined with a reviewed case or comparison")
         result = run_intake(args.intake, args.out, recovery=recovery if recover_enabled else None)
         print(json.dumps(dict(status=result["status"], result=str(args.out / "result.json"),
-                              reason=result["measurement"]["error"],
+                              reason=result.get("measurement", {}).get("error") or result.get("reason"),
                               missing=result["missing_for_measurement"] + result["missing_for_model"],
                               production_status=result["production_status"])))
         return 2 if result["status"] == "BLOCKED" else 0

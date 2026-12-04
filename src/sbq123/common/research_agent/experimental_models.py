@@ -132,6 +132,8 @@ def check_observation(constraint, atoms, bulk, recipe, check):
         status = "consistent" if set(values) <= set(atoms.get_chemical_symbols()) else "inconsistent"
         if status == "consistent" and recipe["kind"] == "interface":
             return interface_projection(constraint, values)
+        if set(values) & set(constraint.get("unresolved_channels", [])):
+            return dict(status="unresolved", evidence_scope="At least one selected EDS channel lacks resolved spatial contrast")
         return dict(status=status, evidence_scope="element compatibility in a projection; interface connectivity unresolved")
     fields(check, "constraint", "model_sigma")
     model_sigma = number(check["model_sigma"], -1e-30, 1000)
@@ -292,6 +294,133 @@ def locate_vacancy(parent, defect):
                                                      for index, distances in observations.items()])
     return atoms
 
+
+
+def oxide_defect_inputs(parent, plan):
+    from collections import Counter
+    from ase.data import atomic_numbers
+    from .structure_recovery import formula_counts
+
+    fields(plan, "repeat", "substitution", "oxygen_vacancies", "formal_valences", "electron_compensation",
+           "composition", "source", "max_candidates")
+    string(plan["source"])
+    repeat = plan["repeat"]
+    if (not isinstance(repeat, list) or len(repeat) != 3 or any(type(x) is not int or not 1 <= x <= 5 for x in repeat)
+            or not parent.pbc.all() or len(parent)*np.prod(repeat) > MAX_STRUCTURE_ATOMS):
+        raise Blocked("Expected a fully periodic bounded oxide supercell")
+    validate_geometry(parent)
+    sup = parent.repeat(repeat)
+    sup.wrap()
+    elements = np.asarray(sup.get_chemical_symbols())
+    base = Counter(elements.tolist())
+    if "O" not in base or len(base) < 2:
+        raise Blocked("Expected an explicitly ordered oxide parent")
+    substitution = fields(plan["substitution"], "host", "dopant", "count")
+    host, dopant, n_sub = (substitution[k] for k in ("host","dopant","count"))
+    n_vac = plan["oxygen_vacancies"]
+    limit = plan["max_candidates"]
+    electrons = plan["electron_compensation"]
+    if (type(n_sub) is not int or not 0 <= n_sub <= 4 or type(n_vac) is not int or not 0 <= n_vac <= 4
+            or not n_sub+n_vac or type(limit) is not int or not 1 <= limit <= 16
+            or type(electrons) is not int or abs(electrons) > 32):
+        raise ValueError("Declare bounded whole-atom edits, signed electron compensation and output limit")
+    if n_sub and (host in ("O", dopant) or host not in base or dopant not in atomic_numbers
+                  or dopant in ("X", "O") or base[host] < n_sub):
+        raise Blocked("Invalid oxide substitution identities or counts")
+    if not n_sub and (host is not None or dopant is not None):
+        raise ValueError("Use null host and dopant when no substitution is requested")
+    if n_vac >= base["O"]:
+        raise Blocked("Vacancies must leave part of the oxygen sublattice occupied")
+    valences = plan["formal_valences"]
+    required = set(base) | ({dopant} if n_sub else set())
+    if (not isinstance(valences,dict) or set(valences) != required or valences.get("O") != -2
+            or any(type(q) is not int or (e != "O" and not 1 <= q <= 8) for e,q in valences.items())):
+        raise Blocked("Formal oxidation assumptions require every element; oxygen is -2")
+    if sum(n*valences[e] for e,n in base.items()) != 0:
+        raise Blocked("Declared valences do not describe a neutral ordered parent")
+    expected = base.copy()
+    expected["O"] -= n_vac
+    if n_sub:
+        expected[host] -= n_sub
+        expected[dopant] += n_sub
+    expected = +expected
+    if expected != Counter(formula_counts(plan["composition"], reduce=False)):
+        raise Blocked("Constructed stoichiometry does not match the declared exact cell composition")
+    if sum(n*valences[e] for e,n in expected.items()) != electrons:
+        raise Blocked("Formal ionic and electronic compensation are not charge neutral")
+    return sup, elements, expected, repeat, n_sub, n_vac, host, dopant, limit
+
+
+def oxide_site_operations(sup, tolerance):
+    import spglib
+
+    elements = np.asarray(sup.get_chemical_symbols())
+    positions = sup.get_scaled_positions()
+    cell = np.asarray(sup.cell)
+    symmetry = spglib.get_symmetry((cell, positions, sup.numbers), symprec=tolerance)
+    if symmetry is None:
+        raise Blocked("Cannot establish parent supercell symmetry")
+    operations = set()
+    for rotation, translation in zip(symmetry["rotations"],symmetry["translations"],strict=True):
+        delta = (positions @ rotation.T + translation)[:,None,:] - positions[None,:,:]
+        distances = np.linalg.norm((delta - np.rint(delta)) @ cell, axis=2)
+        distances[elements[:,None] != elements[None,:]] = np.inf
+        mapping = np.argmin(distances, axis=1)
+        if len(set(mapping)) != len(sup) or np.any(distances[np.arange(len(sup)),mapping] > tolerance):
+            raise Blocked("Parent symmetry lacks a verified species-preserving site permutation")
+        operations.add(tuple(mapping))
+    return operations
+
+
+def oxide_defect_candidates(parent, plan):
+    """Enumerate orbits of explicitly charge-compensated ordered oxide realizations."""
+    from collections import Counter
+    from math import comb
+
+    try:
+        tolerance = 1e-4
+        sup, elements, expected, repeat, n_sub, n_vac, host, dopant, limit = oxide_defect_inputs(parent,plan)
+        operations = oxide_site_operations(sup,tolerance)
+    except ImportError as exc:
+        raise Blocked("Install the common oxide-defects extra for symmetry enumeration") from exc
+    cations = np.flatnonzero(elements == host).tolist() if n_sub else []
+    oxygen = np.flatnonzero(elements == "O").tolist()
+    workload = comb(len(cations), n_sub)*comb(len(oxygen), n_vac)
+    if workload > 50_000:
+        raise Blocked("Defect configuration space exceeds the bounded symmetric enumeration budget")
+    seen, candidates, geometry_failures = set(), [], []
+    total_orbits = 0
+    for replacements in combinations(cations,n_sub):
+        for removals in combinations(oxygen,n_vac):
+            state = (replacements,removals)
+            if state in seen:
+                continue
+            seen.update((tuple(sorted(op[i] for i in replacements)), tuple(sorted(op[i] for i in removals)))
+                        for op in operations)
+            total_orbits += 1
+            if len(candidates) >= limit:
+                continue
+            keep = [i for i in range(len(sup)) if i not in removals]
+            atoms = sup.copy()
+            for i in replacements:
+                atoms[i].symbol = dopant
+            atoms = atoms[keep]
+            try:
+                validate_geometry(atoms)
+            except Blocked as exc:
+                geometry_failures.append(dict(substitutions=replacements, removals=removals, reason=str(exc)))
+                continue
+            if Counter(atoms.get_chemical_symbols()) != expected:
+                raise ValueError("Internal composition and mapping error")
+            candidates.append((atoms,dict(substituted_supercell_indices_0based=replacements,
+                removed_oxygen_supercell_indices_0based=removals, generated_to_supercell_0based=keep)))
+    mapping = [dict(parent_index_0based=i, translation_cell=list(cell_index))
+               for cell_index in product(*(range(n) for n in repeat)) for i in range(len(parent))]
+    return candidates, dict(symmetry_tolerance_A=tolerance, symmetry_operations=len(operations), cell_repeat=repeat,
+                            total_orbits=total_orbits, occupancy_models_saved=len(candidates),
+                            enumerated_configuration_count=workload, geometry_failures=geometry_failures,
+                            composition=dict(expected), supercell_to_parent=mapping, charge_model=plan,
+                            interpretation="Ordered realizations of an assumed composition; no determined vacancy location")
 
 def validate_geometry(atoms):
     from ase.data import covalent_radii

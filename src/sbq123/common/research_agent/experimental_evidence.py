@@ -7,7 +7,7 @@ from sbq123.common.evidence.trust import approved
 from .contracts import Blocked, decode, fields, identifier, string
 
 EXPERIMENTAL = "experimental_characterization"
-MODALITIES = frozenset(("xrd", "hrtem", "stem", "stem_eds", "particle_size", "xps", "xafs", "raman", "ftir", "saed", "bet", "composition"))
+MODALITIES = frozenset(("xrd", "hrtem", "stem", "haadf_stem", "stem_eds", "particle_size", "xps", "xafs", "raman", "ftir", "saed", "bet", "composition"))
 REPRESENTATIONS = frozenset(("instrument_data", "published_figure", "reviewed_measurement"))
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
 PLACEHOLDERS = frozenset(('unknown', 'unavailable', 'n/a', 'none', 'tbd'))
@@ -164,7 +164,8 @@ def assess_relationship(left, right, left_constraints, right_constraints, *, sha
     else:
         specimen = "unknown"
     batch = relation(a.get("batch_id"), b.get("batch_id")) if shared_inventory or publication_source == "same" else "unknown"
-    treatment = relation((a["state"], a["treatments"]), (b["state"], b["treatments"]))
+    treatment = relation(*[(item["state"], item["treatments"]) if item["state"] is not None else None
+                           for item in (a, b)])
     precursors = relation(a["precursors"], b["precursors"])
     ca, cb = (entry.get("comparison", {}) for entry in (left, right))
     scope = ca.get("scope") if ca.get("scope") == cb.get("scope") else None

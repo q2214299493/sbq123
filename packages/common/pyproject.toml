@@ -21,6 +21,8 @@ include-package-data = false
 
 [project.optional-dependencies]
 geometry = ["ase>=3.29,<4"]
+oxide-defects = ["ase>=3.29,<4", "spglib>=2.5,<3"]
+supplementary = ["pypdf>=5,<7"]
 characterization = ["scipy>=1.15,<2", "Pillow>=11,<14"]
 units = ["astropy>=6,<8"]
 numerics = ["scipy>=1.15,<2"]
