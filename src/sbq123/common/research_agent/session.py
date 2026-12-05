@@ -41,35 +41,48 @@ def link_evidence(state, params):
     return key
 
 
+def verify_ref(state, case, key):
+    src = state["project_sources"].get(key)
+    observation = ({"sha256": project_digest(src["kind"], src["id"])} if src
+                   else case.execute(read_request(key)))
+    if observation["sha256"] != state["evidence"][key]:
+        raise Blocked("Changed evidence: " + key)
+    return observation
+
+
 def validate_refs(state, case, keys):
-    for key in keys:
-        src = state["project_sources"].get(key)
-        digest = (project_digest(src["kind"], src["id"]) if src
-                  else case.execute(read_request(key))["sha256"])
-        if digest != state["evidence"][key]:
-            raise Blocked("Changed evidence: " + key)
+    for key in sorted(set(keys)):
+        verify_ref(state, case, key)
 
 
-def task_evidence(state, key):
-    if key not in state["tasks"]:
-        raise ValueError("Unknown research task")
-    task = state["tasks"][key]
-    refs = set(task["identity"]["evidence"])
-    for requirement in task["requirements"]:
+def evidence_basis(state, direct, requirements):
+    refs = set(direct)
+    for requirement in requirements:
         finding = state["assessed"].get(requirement, {})
         for side in ("met", "unmet", "unknown"):
             refs.update(finding.get(side, []))
     return sorted(refs)
 
 
-def rows(state):
+def task_evidence(state, key):
+    if key not in state["tasks"]:
+        raise ValueError("Unknown research task")
+    task = state["tasks"][key]
+    return evidence_basis(state, task["identity"]["evidence"], task["requirements"])
+
+
+def rows(state, output_issues=None):
     result = {}
+    if output_issues is None:
+        output_issues = state.get("output_issues", {})
     for key, task in state["tasks"].items():
         row = session_tasks.view(task, state["tasks"])
         row["evidence_basis"] = {ref: state["evidence"][ref] for ref in task_evidence(state, key)}
         row["stale_evidence"] = sorted(row["evidence_basis"].keys() & state["evidence_issues"].keys())
         if row["stale_evidence"] and row["status"] in ("proposed", "ready"):
             row["status"] = "blocked"
+        if "director" in row and key in output_issues:
+            row["output_issue"] = output_issues[key]
         decision = state["decisions"].get(key)
         if decision:
             row["decision"] = copy.deepcopy(decision)
@@ -134,6 +147,8 @@ def create(path, filename, scope):
 def inspect(path, version=None):
     state = session_store.inspect(path)
     if version is None:
+        if state.get("director_budget"):
+            state["output_issues"] = director_output_issues(state)
         effective = rows(state)
         del state["decisions"]
         if state.get("director_budget"):
@@ -379,12 +394,18 @@ def verify_execution(task, key):
             raise Blocked("Execution observation no longer matches checkpoint")
 
 
+def validate_proposal_evidence(state, case, drafts):
+    validate_refs(state, case, (ref for draft in drafts
+                                for ref in evidence_basis(state, draft["evidence"], draft["requirements"])))
+
+
 def director_message(state, case, reply, transport=None):
     if not isinstance(reply, dict):
         raise ValueError("Expected a Director message")
     before = rows(state)
     if reply.get("type") == "task_plan":
-        reason, created = director_plan.proposal(state, case, reply, lambda refs: validate_refs(state, case, refs))
+        reason, created = director_plan.proposal(
+            state, case, reply, lambda drafts: validate_proposal_evidence(state, case, drafts))
         refs = {ref for key in created for ref in task_evidence(state, key)}
         outcome = {"created": created}
     elif reply.get("type") == "request":
@@ -404,45 +425,74 @@ def director_message(state, case, reply, transport=None):
     else:
         raise ValueError("Expected a Director task plan or registered evidence read")
     revision(state, before, reason, {ref: state["evidence"][ref] for ref in sorted(refs)})
-    checked = director_plan.schedule(rows(state), state["director_budget"])
+    checked = director_plan.schedule(rows(state, director_output_issues(state)), state["director_budget"])
     if reply["type"] == "request" or outcome["created"]:
         state["checkpoints"].append({"action": reply["type"], "result": outcome, "reason": reason,
                                      "response_sha256": sha256_json(reply), "transport": transport})
     return dict(outcome, **checked)
 
 
+def verify_director_output(state, key):
+    task = state["tasks"][key]
+    if "validated_outputs" not in task:
+        raise Blocked(f"Director task {key} lacks validated planned outputs")
+    try:
+        director_plan.output_binding(state["session_id"], task, key, task["validated_outputs"])
+    except (OSError, ValueError, Blocked) as exc:
+        raise Blocked(f"Director task {key}: {exc}") from exc
+
+
+def director_output_issues(state):
+    issues = {}
+    for key, task in state["tasks"].items():
+        if "director" in task and task["phase"] == "completed":
+            try:
+                verify_director_output(state, key)
+            except Blocked as exc:
+                issues[key] = str(exc)
+    return issues
+
+
 def verify_director_prerequisites(state, case, key):
+    """Recheck the current scope and inherited inputs under the session transaction."""
     tasks = state["tasks"]
-    unverified, visited, refs = list(tasks[key]["depends_on"]), set(), set()
+    unverified, visited, refs = [key], set(), set()
     while unverified:
         dep = unverified.pop()
         if dep in visited:
             continue
         visited.add(dep)
         task = tasks[dep]
+        if dep != key and task["phase"] != "completed":
+            raise Blocked("Planned prerequisite is incomplete: " + dep)
+        missing = director_plan.missing_inputs(state, task)
+        if missing:
+            blockers = ", ".join(f"{name}={status}" for name, status in sorted(missing.items()))
+            raise Blocked(f"Director task {dep} has unresolved requirements: {blockers}")
         refs.update(task_evidence(state, dep))
-        if "director" in task:
-            if "validated_outputs" not in task:
-                raise Blocked("A planned prerequisite lacks validated outputs: " + dep)
-            director_plan.output_binding(state["session_id"], task, dep, task["validated_outputs"])
+        if dep != key and "director" in task:
+            verify_director_output(state, dep)
         unverified.extend(task["depends_on"])
     validate_refs(state, case, refs)
+    stale = sorted(refs.intersection(state["evidence_issues"]))
+    if stale:
+        raise Blocked("Task sources require reconciliation: " + ", ".join(stale))
 
 
 def start_director_task(state, case, task, key, target):
-    row = rows(state)[key]
-    if row["status"] != "ready":
-        raise Blocked("Planned task has unmet inputs, dependencies or authorization")
+    if director_plan.METHODS[task["identity"]["method"]][1]:
+        raise Blocked("Planned production task requires existing authorization")
+    verify_director_prerequisites(state, case, key)
     if target == "running":
-        verify_director_prerequisites(state, case, key)
-        wave = director_plan.schedule(rows(state), state["director_budget"])["parallel_now"]
+        effective = rows(state, director_output_issues(state))
+        wave = director_plan.schedule(effective, state["director_budget"])["parallel_now"]
         if key not in wave:
             raise Blocked("Planned task exceeds the current local resource wave")
         if task["phase"] in ("proposed", "blocked", "awaiting_approval"):
             session_tasks.transition(state["tasks"], key, "ready", None)
 
 
-def reconcile_task(state, task, key, args):
+def reconcile_task(state, case, task, key, args):
     expected = ("outputs",) if "director" in task and "outputs" in args else ()
     fields(args, "task", "observation", *expected)
     if task["phase"] != "running":
@@ -451,6 +501,7 @@ def reconcile_task(state, task, key, args):
     if "director" in task and obs["status"] == "finished":
         if "outputs" not in args:
             raise Blocked("Finished execution needs the expected planned outputs")
+        verify_director_prerequisites(state, case, key)
         task["validated_outputs"] = director_plan.output_binding(state["session_id"], task, key, args["outputs"])
     elif expected:
         raise ValueError("Outputs are accepted only with a finished observation")
@@ -469,9 +520,8 @@ def transition_task(state, case, task, key, args, reason):
         if target in ("ready", "running"):
             start_director_task(state, case, task, key, target)
         if target == "completed":
-            if "validated_outputs" not in task:
-                raise Blocked("Completion requires validated planned outputs")
-            director_plan.output_binding(state["session_id"], task, key, task["validated_outputs"])
+            verify_director_prerequisites(state, case, key)
+            verify_director_output(state, key)
     session_tasks.transition(state["tasks"], key, target, args["calculation_id"])
     if "director" in task and target == "failed":
         task["failure_reason"] = string(reason)
@@ -499,7 +549,7 @@ def task_command(state, op, args, case, reason=None):
             raise ValueError("Unknown replacement")
         session_tasks.supersede(tasks, key, replacement)
     elif op == "reconcile":
-        reconcile_task(state, task, key, args)
+        reconcile_task(state, case, task, key, args)
     elif op == "reject-hypothesis":
         fields(args, "task", "hypothesis", "reviewer", "reason", "evidence")
         hid = identifier(args["hypothesis"])

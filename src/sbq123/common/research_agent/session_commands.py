@@ -19,7 +19,10 @@ def resume(state, case):
         except (OSError, ValueError, Blocked) as exc:
             issues[key] = str(exc)
     state["evidence_issues"] = issues
-    execution_issues, legacy_authorities = {}, {}
+    output_issues = session.director_output_issues(state)
+    if state.get("director_budget"):
+        state["output_issues"] = output_issues
+    execution_issues, legacy_authorities = dict(output_issues), {}
     for key, task in state["tasks"].items():
         running = task["phase"] == "running"
         if running:
@@ -33,7 +36,7 @@ def resume(state, case):
                 if "authority" not in entry:
                     legacy_authorities[key] = authority
             except (OSError, ValueError, Blocked, sqlite3.Error) as exc:
-                execution_issues[key] = str(exc)
+                execution_issues.setdefault(key, str(exc))
     state["status"] = "active"
     return {"evidence_issues": issues, "execution_issues": execution_issues,
             "legacy_authorities": legacy_authorities, "requires_reconciliation": [
@@ -78,13 +81,7 @@ def dispatch(state, command):
             return session.director_message(state, case, args)
         return session.accept_message(state, case, session.hydrate(state, case), args, reason)
     else:
-        keys = args.get("evidence", [])
-        if op == "transition" and args.get("to") in ("ready", "running", "completed"):
-            key = identifier(args.get("task"))
-            keys = session.task_evidence(state, key)
-            if set(keys).intersection(state.get("evidence_issues", {})):
-                raise Blocked("Task source requires reconciliation; restore the evidence and resume")
-        session.validate_refs(state, case, ids(keys, state["evidence"]))
+        keys = mutation_evidence(state, case, op, args)
         trigger.update({k: state["evidence"][k] for k in keys})
         result = session.task_command(state, op, args, case, reason)
         if op in ("reconcile", "transition") and state["tasks"][result]["execution"]:
@@ -95,6 +92,19 @@ def dispatch(state, command):
         state["checkpoints"].append({"action": op, "reason": reason, "result": result,
                                      "plan_version": state["plan_version"], "trigger": trigger})
     return result
+
+
+def mutation_evidence(state, case, op, args):
+    keys = args.get("evidence", [])
+    if op == "transition" and args.get("to") in ("ready", "running", "completed"):
+        key = identifier(args.get("task"))
+        keys = session.task_evidence(state, key)
+        if "director" in state["tasks"][key]:
+            return keys  # The shared lifecycle check reads these plus inherited inputs.
+        if set(keys).intersection(state.get("evidence_issues", {})):
+            raise Blocked("Task source requires reconciliation; restore the evidence and resume")
+    session.validate_refs(state, case, ids(keys, state["evidence"]))
+    return keys
 
 
 def apply(path, command, expected=None):
@@ -111,7 +121,7 @@ def model_step(path, config, seconds, expected=None):
         raise Blocked("Session is paused")
     case = session.checked_case(start)
     director = bool(start.get("director_budget"))
-    payload = director_plan.review_snapshot(start, case, session.rows(start)) if director else adaptive_payload(start, case)
+    payload = director_payload(start, case) if director else adaptive_payload(start, case)
     instructions = director_plan.INSTRUCTIONS if director else planning.instructions_for(case.kind)
     deadline = time.monotonic() + seconds
     with live_session(configuration(config), deadline, instructions) as channel:
@@ -130,6 +140,12 @@ def model_step(path, config, seconds, expected=None):
         return session.accept_message(state, current, session.hydrate(state, current), decode(raw),
                                       "Supervisor response to verified session evidence", binding)
     return session_store.update(path, accept, start["generation"])
+
+
+def director_payload(state, case):
+    observations = [session.verify_ref(state, case, key) for key in state["read_order"]]
+    effective = session.rows(state, session.director_output_issues(state))
+    return director_plan.review_snapshot(state, case, effective, observations)
 
 
 def adaptive_payload(start, case):

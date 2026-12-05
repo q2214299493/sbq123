@@ -1,7 +1,7 @@
 """Director task proposals and output checks for the existing research session."""
 from pathlib import Path
 
-from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes
+from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes, sha256_json
 from . import session_tasks
 from .contracts import Blocked, decode, fields, identifier, string
 from .planning_contract import assess, ids
@@ -25,9 +25,10 @@ type "task_plan", a reason, and tasks. Use each task field in task_fields exactl
 Choose stable IDs; dependencies may refer to existing or proposed tasks. Separate independent work
 and work requiring missing observations. Cite evidence seen; do not fabricate an observation,
 scientific result or approval. For graph revision keep established work and propose replacement
-IDs only for changed scope or evidence. Give null replaces for new tasks. Priority 1 is highest.
-Resource units are the host's abstract planning units, not physical costs. Use positive estimates
-within the host budget. Output IDs describe local research reports or proposed result types.
+IDs only when objective, method or evidence changes. Give null replaces for new tasks.
+Priority 1 is highest. Every task, including a calculation awaiting approval, must have
+integer resource_units from 1 through budget.resource_units inclusive. These are host
+planning weights. Output IDs describe local research reports or proposed result types.
 Production methods indicate intended calculations only; no plan may authorize or start one."""
 
 
@@ -86,6 +87,20 @@ def task_draft(row, state, case, catalog):
     return draft, properties
 
 
+def dependency_ids(tasks, declared):
+    """Resolve only the supersession recorded by the existing task graph."""
+    resolved = set()
+    for key in declared:
+        seen = set()
+        while key in tasks and tasks[key]["phase"] == "superseded":
+            if key in seen or tasks[key]["superseded_by"] not in tasks:
+                raise Blocked("Invalid task supersession: " + key)
+            seen.add(key)
+            key = tasks[key]["superseded_by"]
+        resolved.add(key)
+    return sorted(resolved)
+
+
 def proposal(state, case, reply, validate_evidence):
     fields(reply, "type", "reason", "tasks")
     reason = string(reply["reason"])
@@ -98,17 +113,26 @@ def proposal(state, case, reply, validate_evidence):
     if len(set(keys)) != len(keys) or len(catalog) > 64:
         raise ValueError("Duplicate task identity or research task budget exceeded")
     drafts = {key: task_draft(row, state, case, catalog) for key, row in zip(keys, raw, strict=True)}
-    validate_evidence({ref for draft, _ in drafts.values() for ref in draft["evidence"]})
-    graph = {**tasks, **{k: d for k, (d, _) in drafts.items()}}
+    validate_evidence([draft for draft, _ in drafts.values()])
+    digest = sha256_json(reply)
+    # A previously admitted message cannot rewind a host override or later supersession.
+    if any(item["action"] == "task_plan" and item.get("response_sha256") == digest
+           for item in state["checkpoints"]):
+        return reason, []
+
+    graph = dict(tasks)
+    for key, (draft, options) in sorted(drafts.items()):
+        draft["depends_on"] = dependency_ids(tasks, draft["depends_on"])
+        if key in tasks:
+            match_existing(tasks[key], draft, options, dependency_ids(tasks, tasks[key]["depends_on"]))
+        else:
+            graph[key] = draft
     order = session_tasks.validate_graph(graph)
     created = []
     for key in order:
-        if key not in drafts:
+        if key not in drafts or key in tasks:
             continue
         draft, options = drafts[key]
-        if key in tasks:
-            match_existing(task=tasks[key], draft=draft, options=options)
-            continue
         actual = session_tasks.add(tasks, draft, state["evidence"], case.planning["requirements"])
         if actual != key:
             raise ValueError("Duplicate research work already uses task ID " + actual)
@@ -121,14 +145,14 @@ def proposal(state, case, reply, validate_evidence):
     return reason, created
 
 
-def match_existing(task, draft, options):
+def match_existing(task, draft, options, effective_dependencies):
     identity = task["identity"]
     fields_to_match = ("objective", "method", "scope")
     if (task.get("director") != options
             or any(identity[key] != draft[key].strip() for key in fields_to_match)
             or set(identity["evidence"]) != set(draft["evidence"])
             or task["requirements"] != sorted(draft["requirements"])
-            or task["depends_on"] != sorted(draft["depends_on"])):
+            or effective_dependencies != draft["depends_on"]):
         raise Blocked("A changed plan needs a replacement identity; established work is immutable")
 
 
@@ -139,15 +163,19 @@ def annotate(state, rows):
             continue
         row["invalidated_dependencies"] = [dep for dep in row["depends_on"]
             if rows[dep]["phase"] == "completed" and (
-                rows[dep]["stale_evidence"] or rows[dep].get("missing_inputs")
+                rows[dep]["stale_evidence"] or rows[dep].get("output_issue") or rows[dep].get("missing_inputs")
                 or rows[dep].get("invalidated_dependencies"))]
         readiness(state, row)
 
 
+def missing_inputs(state, task):
+    assessment = state["assessed"]
+    return {key: status for key in task["requirements"]
+            if (status := assessment.get(key, {}).get("status", "unknown")) != "met"}
+
+
 def readiness(state, row):
-    row["missing_inputs"] = {key: state["assessed"].get(key, {"status": "unknown"})["status"]
-                             for key in row["requirements"]
-                             if state["assessed"].get(key, {}).get("status") != "met"}
+    row["missing_inputs"] = missing_inputs(state, row)
     row["authorization_required"] = METHODS[row["identity"]["method"]][1]
     if row["phase"] in session_tasks.TERMINAL | {"running"}:
         return
@@ -216,8 +244,7 @@ def output_binding(session_id, task, key, reference):
     return {"path": str(manifest), "sha256": digest}
 
 
-def review_snapshot(state, case, task_rows):
-    observations = [case.execute({"tool": "read", "arguments": {"id": key}}) for key in state["read_order"]]
+def review_snapshot(state, case, task_rows, observations):
     return dict(objective=case.goal, question=case.question, scope=state["scope"],
                 methods=METHODS, task_fields=TASK_FIELDS, budget=state["director_budget"],
                 requirements=case.planning["requirements"], assessed=state["assessed"],
