@@ -1,4 +1,4 @@
-"""Durable read-only research sessions built on the adaptive case and decision contracts."""
+"""Durable research sessions built on the adaptive case and decision contracts."""
 import copy
 from pathlib import Path
 from uuid import uuid4
@@ -68,7 +68,8 @@ def task_evidence(state, key):
     if key not in state["tasks"]:
         raise ValueError("Unknown research task")
     task = state["tasks"][key]
-    return evidence_basis(state, task["identity"]["evidence"], task["requirements"])
+    focus = task.get("director", {}).get("inputs", {}).get("focus", [])
+    return evidence_basis(state, task["identity"]["evidence"], task["requirements"] + focus)
 
 
 def rows(state, output_issues=None):
@@ -77,12 +78,23 @@ def rows(state, output_issues=None):
         output_issues = state.get("output_issues", {})
     for key, task in state["tasks"].items():
         row = session_tasks.view(task, state["tasks"])
+        for name in ("attempts", "dispatch_rejections"):
+            if name in row:
+                row[name] = copy.deepcopy(row[name])
         row["evidence_basis"] = {ref: state["evidence"][ref] for ref in task_evidence(state, key)}
         row["stale_evidence"] = sorted(row["evidence_basis"].keys() & state["evidence_issues"].keys())
         if row["stale_evidence"] and row["status"] in ("proposed", "ready"):
             row["status"] = "blocked"
         if "director" in row and key in output_issues:
             row["output_issue"] = output_issues[key]
+        if task.get("attempts") and task["attempts"][-1]["result"]:
+            handoff = task["attempts"][-1]["result"]
+            row["specialist_feedback"] = {name: handoff[name] for name in (
+                "execution_id", "kind", "output_validation_status", "scientific_status", "failure", "uncertainty")}
+            if handoff["data"] is not None:
+                row["specialist_feedback"]["findings"] = handoff["data"]
+        elif task.get("dispatch_rejections"):
+            row["specialist_feedback"] = task["dispatch_rejections"][-1]
         decision = state["decisions"].get(key)
         if decision:
             row["decision"] = copy.deepcopy(decision)
@@ -104,7 +116,9 @@ def questions(tasks):
 def revision(state, before, reason, evidence, details=None):
     after = rows(state)
     state["open_questions"] = questions(after)
-    changed = {k: v for k, v in after.items() if before.get(k) != v}
+    transient_fields = {"attempts", "dispatch_rejections"}
+    changed = {k: {field: value for field, value in v.items() if field not in transient_fields}
+               for k, v in after.items() if before.get(k) != v}
     if not changed:
         return
     version = state["plan_version"]
@@ -396,7 +410,8 @@ def verify_execution(task, key):
 
 def validate_proposal_evidence(state, case, drafts):
     validate_refs(state, case, (ref for draft in drafts
-                                for ref in evidence_basis(state, draft["evidence"], draft["requirements"])))
+                                for ref in evidence_basis(state, draft["evidence"],
+                                    draft["requirements"] + draft.get("method_inputs", {}).get("focus", []))))
 
 
 def director_message(state, case, reply, transport=None):
@@ -437,7 +452,11 @@ def verify_director_output(state, key):
     if "validated_outputs" not in task:
         raise Blocked(f"Director task {key} lacks validated planned outputs")
     try:
-        director_plan.output_binding(state["session_id"], task, key, task["validated_outputs"])
+        if task.get("attempts"):
+            from .execution_engine import verify_output
+            verify_output(state, key)
+        else:
+            director_plan.output_binding(state["session_id"], task, key, task["validated_outputs"])
     except (OSError, ValueError, Blocked) as exc:
         raise Blocked(f"Director task {key}: {exc}") from exc
 
@@ -537,6 +556,8 @@ def task_command(state, op, args, case, reason=None):
     if key not in tasks:
         raise ValueError("Unknown research task")
     task = tasks[key]
+    if op in ("transition", "reconcile") and (task.get("attempts") or "inputs" in task.get("director", {})):
+        raise Blocked("Local Specialist attempts use the Director execution lifecycle")
     if op == "dependencies":
         fields(args, "task", "depends_on")
         session_tasks.dependencies(tasks, key, args["depends_on"])

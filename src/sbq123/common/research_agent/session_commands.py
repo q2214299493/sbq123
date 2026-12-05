@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from sbq123.common.artifacts.artifact_io import sha256_json
-from . import director_plan, planning, session, session_store
+from . import director_plan, execution_engine, planning, session, session_store
 from .contracts import Blocked, decode, fields, identifier, string
 from .model_adapter import configuration, live_session, live_turn, prompt
 from .planning_contract import ids
@@ -24,6 +24,8 @@ def resume(state, case):
         state["output_issues"] = output_issues
     execution_issues, legacy_authorities = dict(output_issues), {}
     for key, task in state["tasks"].items():
+        if task.get("attempts"):
+            continue  # Durable local attempts are reconciled using their own lease.
         running = task["phase"] == "running"
         if running:
             task["reconciliation_required"] = True
@@ -49,10 +51,15 @@ def dispatch(state, command):
     if not isinstance(args, dict):
         raise ValueError("Expected session command arguments")
     reason = string(command["reason"])
+    if op == "cancel-local":
+        fields(args, "task")
+        ids(command["trigger"], ())
+        return execution_engine.cancel(state, args["task"])
     if state["status"] == "paused" and op not in ("resume", "pause"):
         raise Blocked("Session is paused")
-    before = session.rows(state)
     case = session.checked_case(state)
+    recovered = execution_engine.recover(state) if op == "resume" else []
+    before = session.rows(state)
     refs = ids(command["trigger"], state["evidence"])
     session.validate_refs(state, case, refs)
     trigger = {k: state["evidence"][k] for k in refs}
@@ -65,6 +72,8 @@ def dispatch(state, command):
         fields(args)
         prior_issues = set(state["evidence_issues"])
         result = resume(state, case) if op == "resume" else None
+        if result is not None and state.get("director_budget"):
+            result["recovered_attempts"] = recovered
         for key in prior_issues.symmetric_difference(state["evidence_issues"]):
             trigger[key] = state["evidence"][key]
         if op == "pause":
@@ -163,7 +172,7 @@ def adaptive_payload(start, case):
 def arguments(commands):
     parser = commands.add_parser("session", help="Persistent local research sessions")
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("create", "inspect", "pause", "resume", "add-evidence", "apply", "step"):
+    for name in ("create", "inspect", "pause", "resume", "add-evidence", "apply", "step", "run", "cancel"):
         entry = sub.add_parser(name)
         entry.add_argument("--db", required=True, type=Path)
         if name not in ("create", "inspect"):
@@ -179,6 +188,10 @@ def arguments(commands):
             choice = entry.add_mutually_exclusive_group(required=True)
             choice.add_argument("--id", help="Read a registered document in the visible batch")
             choice.add_argument("--case", type=Path, help="Bind an append-only extension of the case")
+        elif name == "run":
+            entry.add_argument("--timeout-seconds", type=int, default=120, help="Deadline per local Specialist attempt")
+        elif name == "cancel":
+            entry.add_argument("--task", required=True, help="Pending or running local Director task")
         elif name == "step":
             choice = entry.add_mutually_exclusive_group(required=True)
             choice.add_argument("--message", type=Path, help="One recorded Supervisor request or decision")
@@ -206,9 +219,13 @@ def cli(args):
 
 
 def mutate(args):
+    if args.action == "run":
+        return execution_engine.run(args.db, args.timeout_seconds, args.expected_generation)
     if args.action == "step" and args.model_config:
         return model_step(args.db, args.model_config, args.timeout_seconds, args.expected_generation)
     op, params = args.action, {}
+    if op == "cancel":
+        op, params = "cancel-local", {"task": args.task}
     if op == "apply":
         return apply(args.db, decode(bounded_bytes(args.input)), args.expected_generation)
     if op == "step":

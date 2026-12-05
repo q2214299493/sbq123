@@ -1,1 +1,1 @@
-"""Read-only, evidence-bound research planning."""
+"""Evidence-bound research planning and local Specialist coordination."""

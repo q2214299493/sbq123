@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes, sha256_json
-from . import session_tasks
+from . import session_tasks, specialist_execution
 from .contracts import Blocked, decode, fields, identifier, string
 from .planning_contract import assess, ids
 from .tools import bounded_bytes
@@ -29,6 +29,9 @@ IDs only when objective, method or evidence changes. Give null replaces for new 
 Priority 1 is highest. Every task, including a calculation awaiting approval, must have
 integer resource_units from 1 through budget.resource_units inclusive. These are host
 planning weights. Output IDs describe local research reports or proposed result types.
+Optional inputs use the method-specific execution_inputs contract. Supply only source selectors
+listed in the available source catalog and already bound by the task's evidence. A failed
+Specialist outcome reports a recovery action. Revise or replace work when its inputs change.
 Production methods indicate intended calculations only; no plan may authorize or start one."""
 
 
@@ -63,7 +66,7 @@ def advance_batch(state, case):
 
 
 def task_draft(row, state, case, catalog):
-    fields(row, *TASK_FIELDS)
+    fields(row, *TASK_FIELDS, *(["inputs"] if "inputs" in row else []))
     key = identifier(row["id"])
     method = identifier(row["method"])
     if method not in METHODS or METHODS[method][0] != row["role"]:
@@ -80,10 +83,17 @@ def task_draft(row, state, case, catalog):
                  conditions={}, evidence=ids(row["evidence"], state["evidence"]),
                  depends_on=ids(row["depends_on"], catalog),
                  requirements=ids(row["requirements"], case.planning["requirements"]))
+    inputs = specialist_execution.dispatch_inputs(method, row.get("inputs", {}))
+    if "focus" in inputs:
+        ids(inputs["focus"], case.planning["requirements"])
+    if inputs:
+        draft["method_inputs"] = inputs
     properties = dict(role=row["role"], outputs=output_ids, reason=string(row["reason"]),
                       priority=integer(row["priority"], 5, "Priority"),
                       resource_units=integer(row["resource_units"], state["director_budget"]["resource_units"],
                                              "Task resource units"), replaces=predecessor)
+    if "inputs" in row:
+        properties["inputs"] = inputs
     return draft, properties
 
 
@@ -245,10 +255,18 @@ def output_binding(session_id, task, key, reference):
 
 
 def review_snapshot(state, case, task_rows, observations):
+    sources = {obs["id"]: [{"artifact": index, "format": Path(item["file"]).suffix}
+                           for index, item in enumerate(obs.get("sources", []), 1)] for obs in observations}
     return dict(objective=case.goal, question=case.question, scope=state["scope"],
+                execution_inputs={"review_geometry": ["source"], "review_kinetics": ["source"],
+                                  "review_evidence": ["source", "focus"], "compare_mechanisms": ["source", "focus"],
+                                  "prepare_atomistic": ["operation"],
+                                  "source_selector": {"evidence": "evidence ID", "artifact": "one-based source catalog index"},
+                                  "operations": sorted(specialist_execution.OPERATIONS)},
+                sources=sources,
                 methods=METHODS, task_fields=TASK_FIELDS, budget=state["director_budget"],
                 requirements=case.planning["requirements"], assessed=state["assessed"],
                 findings=[{name: obs[name] for name in ("id", "sha256", "kind", "text", "findings")}
                           for obs in observations],
-                tasks={key: {k: row[k] for k in ("identity", "depends_on", "status", "requirements")}
-                       for key, row in task_rows.items()})
+                tasks={key: {k: row[k] for k in ("identity", "depends_on", "status", "requirements", "specialist_feedback")
+                             if k in row} for key, row in task_rows.items()})

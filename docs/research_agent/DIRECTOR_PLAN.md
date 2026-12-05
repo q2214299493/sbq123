@@ -1,5 +1,7 @@
 # Research Director task-plan session
 
+For local Specialist dispatch, see [Director execution](DIRECTOR_EXECUTION.md).
+
 A scoped research case opts in with "director_budget": {"parallel_slots": 2, "resource_units": 4},
 empty tasks, and the existing planning requirements and evidence batches. The case owns the
 goal, scope, input IDs and budget. Task graphs and their revisions use the existing SQLite session.

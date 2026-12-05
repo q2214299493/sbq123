@@ -59,11 +59,14 @@ def view(task, tasks):
 
 
 def add(tasks, params, evidence, requirements):
-    fields(params, "id", "objective", "method", "conditions", "scope", "evidence", "depends_on", "requirements")
+    fields(params, "id", "objective", "method", "conditions", "scope", "evidence", "depends_on", "requirements",
+           *(["method_inputs"] if "method_inputs" in params else []))
     key = identifier(params["id"])
     identity = {k: string(params[k]).strip() for k in ("objective", "method", "scope")}
     identity["conditions"] = conditions(params["conditions"])
     identity["evidence"] = {k: evidence[k] for k in sorted(ids(params["evidence"], evidence))}
+    if "method_inputs" in params:
+        identity["method_inputs"] = params["method_inputs"]
     fingerprint = sha256_json(identity)
     scoped = sorted(ids(params["requirements"], requirements))
     dependencies = sorted(ids(params["depends_on"], tasks))
@@ -123,3 +126,13 @@ def transition(tasks, key, target, calculation_id):
     if target == "running":
         task["reconciliation_required"] = True
     task["phase"] = target
+
+
+def close_specialist_attempt(tasks, key, phase, observation, retry):
+    task = tasks[key]
+    task.update(execution=observation, reconciliation_required=False)
+    transition(tasks, key, phase, None)
+    if retry:
+        if phase != "failed":
+            raise ValueError("Only a failed Specialist attempt can release a retry")
+        task["phase"] = "ready"
