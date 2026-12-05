@@ -1,0 +1,468 @@
+"""Question-scoped competition in the existing Research Session decision map."""
+from math import isfinite
+
+from sbq123.common.artifacts.artifact_io import require_sha256, sha256_json
+from sbq123.common.evidence.trust import project_document
+from . import director_plan, session_tasks, specialist_execution
+from .contracts import Blocked, fields, identifier, string, strings
+from .planning_contract import hypothesis_status, ids
+
+INSTRUCTIONS = """
+A reasoning-enabled Director case accepts {"type":"hypothesis_review","reason":...,
+"hypotheses":[...],"investigations":[...]} and {"type":"investigate","id":null}.
+See reasoning_contract and the question snapshot for the exact fields. A review proposes
+predictions and tests. Observations, decisions, versions and authority are host-owned.
+Use a new ID and replaces to revise an identity. Do not infer mechanism from coordinates.
+Null investigate selects the highest-ranked ready local test. A named production test
+only adds an awaiting-approval intention. External routes are requests, not executable tools.
+"""
+HYPOTHESIS_FIELDS = ("id", "description", "scope", "assumptions", "predictions",
+                     "falsification_conditions", "uncertainty", "replaces")
+STUDY_FIELDS = ("id", "observable", "targets", "route", "objective", "requires", "depends_on",
+                "evidence", "inputs", "cost", "resource_units", "uncertainty", "failure_modes", "replaces")
+SCOPES = ("geometry", "mechanism", "kinetics", "sample")
+OUTCOMES = ("met", "unmet")
+COST = ("low", "medium", "high")
+ROUTES = {
+    "geometry_review": "review_geometry", "evidence_review": "review_evidence", "kinetic_intake": "review_kinetics",
+    "adsorption": "calculate_atomistic", "transition_state": "calculate_atomistic",
+    "charge_transfer": "calculate_atomistic", "mkm": "calculate_kinetics", "kmc": "calculate_kinetics",
+    "literature_retrieval": None, "characterization": None, "experimental_measurement": None,
+}
+METRICS = ("minimum_adsorbate_lattice_A", "single_declared_angle_deg")
+
+
+def manifest(spec, requirements):
+    fields(spec, "question_id", "observables")
+    identifier(spec["question_id"])
+    catalog = spec["observables"]
+    if not isinstance(catalog, dict) or not 1 <= len(catalog) <= 32 or not catalog.keys() <= requirements.keys():
+        raise ValueError("Reasoning observables must use case requirement IDs")
+    for rule in catalog.values():
+        fields(rule, "scope", "description", "measurement")
+        string(rule["description"])
+        if rule["scope"] not in SCOPES:
+            raise ValueError("Unknown observable scope")
+        measurement = rule["measurement"]
+        if measurement is not None:
+            fields(measurement, "metric", "comparison", "threshold", "structure_sha256")
+            require_sha256(measurement["structure_sha256"], label="observable configuration")
+            limit = measurement["threshold"]
+            if (rule["scope"] != "geometry" or measurement["metric"] not in METRICS
+                    or measurement["comparison"] not in ("at_most", "at_least")
+                    or type(limit) not in (int, float) or not isfinite(limit) or limit < 0
+                    or (measurement["metric"] == "single_declared_angle_deg" and limit > 180)):
+                raise ValueError("Invalid geometry measurement criterion")
+    return spec
+
+
+def contract():
+    return {"hypothesis_fields": HYPOTHESIS_FIELDS, "investigation_fields": STUDY_FIELDS,
+            "scopes": SCOPES, "routes": ROUTES, "predictions": "Map observable IDs to met or unmet",
+            "cost": list(COST), "replaces": "Prior ID or null", "inputs": "Existing Specialist method inputs"}
+
+
+def key(state):
+    return "question/" + state["research_question"]
+
+
+def bounded_rows(value, maximum):
+    if not isinstance(value, list) or len(value) > maximum:
+        raise ValueError(f"Expected up to {maximum} proposals")
+    return value
+
+
+def admit_hypothesis(row, spec):
+    fields(row, *HYPOTHESIS_FIELDS)
+    identifier(row["id"])
+    string(row["description"])
+    strings(row["assumptions"])
+    string(row["uncertainty"])
+    if row["scope"] not in SCOPES:
+        raise ValueError("Unknown hypothesis scope")
+    catalog = spec["observables"]
+    predictions = row["predictions"]
+    if not isinstance(predictions, dict) or not predictions or not predictions.keys() <= catalog.keys():
+        raise ValueError("Predictions must address registered observables")
+    if any(value not in OUTCOMES for value in predictions.values()):
+        raise ValueError("Predictions must select a declared outcome")
+    for condition in ids(row["falsification_conditions"], predictions):
+        if catalog[condition]["scope"] != row["scope"]:
+            raise ValueError("Falsification requires a necessary prediction in the hypothesis scope")
+    if not row["falsification_conditions"]:
+        raise ValueError("Declare at least one necessary prediction")
+    if row["replaces"] is not None:
+        identifier(row["replaces"])
+    return row
+
+
+def admit_study(row, state, case, hypotheses):
+    fields(row, *STUDY_FIELDS)
+    identifier(row["id"])
+    string(row["objective"])
+    string(row["uncertainty"])
+    strings(row["failure_modes"])
+    observable = row["observable"]
+    targets = ids(row["targets"], hypotheses)
+    if not targets or any(observable not in hypotheses[target]["predictions"] for target in targets):
+        raise ValueError("Each investigation target needs a prediction on its observable")
+    if row["route"] not in ROUTES or row["cost"] not in COST:
+        raise ValueError("Unknown investigation route or qualitative cost")
+    method = ROUTES[row["route"]]
+    rule = case.reasoning["observables"][observable]
+    if method == "review_geometry" and rule["measurement"] is None:
+        raise ValueError("Geometry review requires a case-defined measurement")
+    inputs = specialist_execution.dispatch_inputs(method, row["inputs"])
+    refs = ids(row["evidence"], state["evidence"])
+    if "source" in inputs and inputs["source"]["evidence"] not in refs:
+        raise Blocked("Study source must be bound by its declared evidence")
+    ids(inputs.get("focus", []), case.planning["requirements"])
+    ids(row["requires"], case.planning["requirements"])
+    director_plan.integer(row["resource_units"], state["director_budget"]["resource_units"], "Investigation resource units")
+    if row["replaces"] is not None:
+        identifier(row["replaces"])
+    return row
+
+
+def immutable_proposals(existing, proposals, limit):
+    result = dict(existing)
+    seen = set()
+    for proposal in proposals:
+        name = proposal["id"]
+        if name in seen or (name in existing and existing[name] != proposal):
+            raise Blocked("A changed definition requires a new, unique identity")
+        result[name] = proposal
+        seen.add(name)
+    replaced = {}
+    for name, proposal in result.items():
+        old = proposal["replaces"]
+        if old is None:
+            continue
+        if old not in existing or name == old or old in replaced:
+            raise Blocked("Replacement must refer to one established identity")
+        if existing[old].get("scope") != proposal.get("scope"):
+            raise Blocked("A replacement must preserve scientific scope")
+        replaced[old] = name
+    if len(result) > limit:
+        raise ValueError("Question proposal budget exceeded")
+    return result
+
+
+def admit(state, case, reply, verify_refs):
+    fields(reply, "type", "reason", "hypotheses", "investigations")
+    reason = string(reply["reason"])
+    saved = state["decisions"].get(key(state), {})
+    hypotheses = immutable_proposals(saved.get("hypotheses", {}), [
+        admit_hypothesis(row, case.reasoning) for row in bounded_rows(reply["hypotheses"], 16)], 24)
+    if not hypotheses:
+        raise ValueError("Register at least one hypothesis")
+    studies = immutable_proposals(saved.get("investigations", {}), [
+        admit_study(row, state, case, hypotheses) for row in bounded_rows(reply["investigations"], 24)], 32)
+    verify_refs({ref for study in studies.values() for ref in study["evidence"]})
+    validate_study_graph(state["tasks"], studies, saved.get("investigations", {}))
+    state["decisions"][key(state)] = dict(saved, hypotheses=hypotheses, investigations=studies)
+    return reason
+
+
+def validate_study_graph(tasks, studies, existing):
+    catalog = tasks.keys() | studies.keys()
+    for name, study in studies.items():
+        if name in tasks and name not in existing:
+            raise Blocked("Investigation ID is already used by another research task")
+        deps = ids(study["depends_on"], catalog)
+        if any(dep in studies and ROUTES[studies[dep]["route"]] is None for dep in deps):
+            raise ValueError("An external request cannot act as an executable prerequisite")
+        old = study["replaces"]
+        if old and name not in existing and old in tasks and tasks[old]["phase"] in ("running", "completed", "superseded"):
+            raise Blocked("A running, accepted or already replaced investigation is protected")
+    edges = {**{name: row["depends_on"] for name, row in studies.items()},
+             **{name: row["depends_on"] for name, row in tasks.items()}}
+    session_tasks.validate_graph({name: {"depends_on": deps} for name, deps in edges.items()})
+
+
+def verify_task_definition(state, task, binding):
+    saved = state["decisions"].get(key(state), {})
+    studies = saved.get("investigations", {})
+    study = studies.get(binding["study_id"])
+    if study is None or sha256_json(study) != binding["investigation_sha256"]:
+        raise Blocked("Investigation definition is no longer bound to its task")
+    hypotheses = saved["hypotheses"]
+    retired = {row["replaces"] for row in hypotheses.values()}
+    if retired.intersection(binding["hypotheses"]):
+        raise Blocked("Investigation targets a superseded hypothesis")
+    effective = director_plan.dependency_ids(state["tasks"], study["depends_on"])
+    if effective != sorted(task["depends_on"]):
+        raise Blocked("Investigation dependencies differ from the admitted test")
+
+
+def reference(source, digest, value, authority, **details):
+    return dict(source=source, sha256=digest, value=value, authority=authority, **details)
+
+
+def registered_observations(state, case, verify_ref):
+    catalog = case.reasoning["observables"]
+    observations = {name: [] for name in catalog}
+    stale = {}
+    for source in state["read_order"]:
+        try:
+            record = verify_ref(source)
+        except (Blocked, ValueError, OSError) as exc:
+            stale[source] = str(exc)
+            continue
+        for name in record.get("findings", {}).keys() & catalog.keys():
+            observations[name].append(reference(source, record["sha256"], record["findings"][name],
+                                                "admitted_case", source_artifacts=[item["sha256"] for item in record.get("sources", [])]))
+    for source, locator in sorted(state["project_sources"].items()):
+        if locator["kind"] != "hypothesis_observation":
+            continue
+        try:
+            result = project_document(locator["kind"], locator["id"])
+            if result is None:
+                raise Blocked("Independent observation is unavailable")
+            doc, digest = result
+            fields(doc, "schema", "question_id", "observable", "value")
+            if (digest != state["evidence"][source] or doc["schema"] != "sbq123-hypothesis-observation/1"
+                    or doc["question_id"] != case.reasoning["question_id"] or doc["observable"] not in catalog
+                    or doc["value"] not in OUTCOMES):
+                raise Blocked("Pinned project observation does not match this question")
+            observations[doc["observable"]].append(reference(source, digest, doc["value"], "independent_review"))
+        except (Blocked, ValueError, OSError) as exc:
+            stale[source] = str(exc)
+    return observations, stale
+
+
+def measured_value(data, rule):
+    if rule["metric"] == "minimum_adsorbate_lattice_A":
+        value = data["minimum_adsorbate_lattice_A"]
+    else:
+        angles = data["angles"]
+        value = angles[0]["degrees"] if len(angles) == 1 else None
+    if type(value) not in (int, float) or not isfinite(value):
+        return None
+    return value
+
+
+def review_attempt(study, task, case, check_task):
+    if task is None:
+        return {"status": "TEST_PROPOSED"}
+    binding = task.get("director", {}).get("investigation", {})
+    if binding.get("investigation_sha256") != sha256_json(study):
+        return {"status": "TEST_STALE", "reason": "Task does not bind the admitted investigation"}
+    phase = task["phase"]
+    method = ROUTES[study["route"]]
+    if method and director_plan.METHODS[method][1] and phase not in session_tasks.TERMINAL:
+        return {"status": "TEST_AWAITING_APPROVAL", "phase": phase}
+    attempts = task.get("attempts", [])
+    if phase != "completed" or not attempts:
+        flags = {"failed": "TEST_FAILED", "cancelled": "TEST_CANCELLED", "superseded": "TEST_SUPERSEDED",
+                 "running": "TEST_RUNNING"}
+        return {"status": flags.get(phase, "TEST_PROPOSED"), "phase": phase}
+    result = attempts[-1]["result"]
+    info = {"status": "TEST_EXECUTED", "task": study["id"], "execution_id": result["execution_id"],
+            "sha256": task["validated_outputs"]["sha256"]}
+    try:
+        check_task(study["id"])
+    except (Blocked, ValueError, OSError) as exc:
+        return dict(info, status="TEST_STALE", reason=str(exc))
+    measure = case.reasoning["observables"][study["observable"]]["measurement"]
+    if (study["route"] != "geometry_review" or result["kind"] != "geometry_review" or measure is None
+            or result["data"]["disposition"] != "recommended_for_review"):
+        return info
+    if result["data"]["structure_sha256"] != measure["structure_sha256"]:
+        return dict(info, measurement_status="OUT_OF_SCOPE")
+    value = measured_value(result["data"], measure)
+    if value is None:
+        return info
+    matched = value <= measure["threshold"] if measure["comparison"] == "at_most" else value >= measure["threshold"]
+    obs = reference(study["id"], info["sha256"], "met" if matched else "unmet", "validated_geometry",
+                    execution_id=info["execution_id"], measurement=dict(measure, value=value),
+                    source_hashes=result["source_hashes"])
+    return dict(info, observation=obs)
+
+
+def assess_hypothesis(definition, catalog, observations, previous, affected, successor):
+    support, contrary, missing, decisive = {}, {}, [], []
+    conflicting = []
+    for name, expected in sorted(definition["predictions"].items()):
+        refs = observations[name]
+        positive = [item for item in refs if item["value"] == expected]
+        negative = [item for item in refs if item["value"] not in (expected, "unknown")]
+        support[name], contrary[name] = positive, negative
+        if (not positive and not negative) or (positive and negative):
+            missing.append(name)
+        if catalog[name]["scope"] != definition["scope"]:
+            continue
+        if positive and negative:
+            conflicting.append(name)
+        if name in definition["falsification_conditions"] and not positive:
+            decisive.extend(item for item in negative if item["authority"] != "admitted_case")
+    in_scope = [name for name in support if catalog[name]["scope"] == definition["scope"]]
+    status = hypothesis_status(any(support[name] for name in in_scope), any(contrary[name] for name in in_scope))
+    if conflicting:
+        status = "contested"
+    elif decisive:
+        status = "falsified"
+    if successor:
+        status = "superseded"
+    critique_status = ("HYPOTHESIS_FALSIFIED" if status == "falsified" else
+                       "COUNTEREVIDENCE_FOUND" if any(contrary.values()) else
+                       "INSUFFICIENT_EVIDENCE" if missing else "NO_COUNTEREVIDENCE_FOUND")
+    result = dict(definition, status=status, supporting_evidence=support, contradicting_evidence=contrary,
+                  missing_evidence=missing, falsifying_evidence=decisive, affected_tasks=affected,
+                  superseded_by=successor, critique=critique_status)
+    last = previous.get("version", 0)
+    changed = result != {k: v for k, v in previous.items() if k != "version"}
+    return dict(result, version=last + int(changed))
+
+
+def compare_study(study, hypotheses, tests, state, case, stale, successor, invalid_dependencies):
+    name = study["observable"]
+    targets = [item for item in study["targets"] if hypotheses[item]["status"] not in ("falsified", "superseded")]
+    predictions = {item: hypotheses[item]["predictions"][name] for item in study["targets"]}
+    pairs = [[a, b] for index, a in enumerate(targets) for b in targets[index + 1:]
+             if predictions[a] != predictions[b]]
+    method = ROUTES[study["route"]]
+    issues = [ref for ref in study["evidence"] if ref in stale or ref in state["evidence_issues"]]
+    blockers = [req for req in study["requires"] if state["assessed"].get(req, {}).get("status") != "met"]
+    dependencies = [dep for dep in study["depends_on"]
+                    if dep in invalid_dependencies or tests.get(dep, {}).get("status") == "TEST_STALE"]
+    available = bool(targets and not successor and not issues and not blockers and not dependencies)
+    if method in ("review_geometry", "review_kinetics") and "source" not in study["inputs"]:
+        blockers.append("missing_specialist_source")
+        available = False
+    production = method is not None and director_plan.METHODS[method][1]
+    if production:
+        blockers.append("AWAITING_APPROVAL")
+    if method is None:
+        blockers.append("external_evidence_required")
+    ready = available and not production and method is not None and study["id"] not in state["tasks"]
+    return dict(study, predictions=predictions, relevant_hypotheses=targets, discriminating_pairs=pairs,
+                claim_being_tested=case.reasoning["observables"][name]["description"],
+                alternatives={target: [other for other in targets if other != target] for target in targets},
+                falsification_criteria={target: ("unmet" if predictions[target] == "met" else "met")
+                    for target in targets if name in hypotheses[target]["falsification_conditions"]},
+                source_references={ref: state["evidence"][ref] for ref in study["evidence"]},
+                information_gain="qualitative_only", ready=ready, blockers=blockers,
+                stale_sources=issues, incomplete_dependencies=dependencies, test=tests[study["id"]],
+                superseded_by=successor, production=production)
+
+
+def rank(study):
+    return (not study["ready"], -len(study["discriminating_pairs"]), -len(study["relevant_hypotheses"]),
+            COST.index(study["cost"]), study["resource_units"], study["id"])
+
+
+def select_next(ranking, hypotheses, tests, stale):
+    selected = next((item for item in ranking if item["ready"]), None)
+    live = [item for item in hypotheses.values() if item["status"] not in ("superseded", "falsified")]
+    distinguishable = any(row["discriminating_pairs"] and not row["superseded_by"] for row in ranking)
+    if len(live) == 1 and sufficient(live[0]):
+        selected = None
+        action, reason = "review_supported_explanation", "Current evidence supports each necessary prediction within scope."
+    elif selected:
+        action = "run_investigation"
+        reason = "Ranked ready tests by opposite-prediction pairs, hypotheses covered, ordinal cost and resource units."
+    elif any(test["status"] == "TEST_STALE" for test in tests.values()) or stale:
+        action, reason = "request_current_evidence", "An admitted observation or validated handoff is no longer current."
+    elif any(row["test"]["status"] == "TEST_RUNNING" or (
+            not row["production"] and row["test"].get("phase") in ("proposed", "ready")
+            and not (row["blockers"] or row["stale_sources"] or row["incomplete_dependencies"])) for row in ranking):
+        action, reason = "await_investigation", "A materialized local investigation is ready or running."
+    elif any(test["status"] in ("TEST_FAILED", "TEST_CANCELLED") for test in tests.values()):
+        action, reason = "review_failed_investigation", "Review a failed test or request a replacement; it supplies no counterevidence."
+    elif not live:
+        action, reason = "revise_hypotheses", "No active explanation remains in the current question."
+    elif len(live) > 1 and not distinguishable:
+        action, reason = "request_information", "The declared tests do not separate the remaining predictions."
+    else:
+        action, reason = "request_information", "Current evidence does not settle the question."
+    needed = [row["id"] for row in ranking if row["relevant_hypotheses"] and
+              not row["superseded_by"] and row["id"] not in {item["task"] for item in tests.values() if "task" in item}]
+    followup = next((row["id"] for row in ranking if row["id"] in needed and ROUTES[row["route"]] is None), None)
+    return {"action": action, "investigation": selected["id"] if selected else None,
+            "recommended_followup": followup if action == "request_information" else None,
+            "other_investigations": needed, "reason": reason,
+            "distinguishable_by_proposals": distinguishable,
+            "hypothesis_versions": {h["id"]: h["version"] for h in live},
+            "uncertainty": {h["id"]: h["uncertainty"] for h in live},
+            "evidence_references": {h["id"]: {
+                "supports": sorted({item["source"] for refs in h["supporting_evidence"].values() for item in refs}),
+                "contradicts": sorted({item["source"] for refs in h["contradicting_evidence"].values() for item in refs})}
+                for h in live},
+            "completed_tasks": {name: t["sha256"] for name, t in tests.items() if t["status"] == "TEST_EXECUTED"}}
+
+
+def sufficient(hypothesis):
+    return (hypothesis["status"] == "supported" and not hypothesis["missing_evidence"]
+            and all(any(item["authority"] != "admitted_case" for item in hypothesis["supporting_evidence"][name])
+                    for name in hypothesis["falsification_conditions"]))
+
+
+def invalid_prerequisites(studies, tasks, check_task):
+    invalid = set()
+    for name in {dep for study in studies.values() for dep in study["depends_on"]}:
+        task = tasks.get(name, {})
+        if task.get("phase") != "completed" or not task.get("attempts"):
+            invalid.add(name)
+            continue
+        try:
+            check_task(name)
+        except (Blocked, ValueError, OSError):
+            invalid.add(name)
+    return invalid
+
+
+def snapshot(state, case, verify_ref, check_task):
+    saved = state["decisions"].get(key(state))
+    if not saved:
+        return {"question_id": state["research_question"], "hypotheses": {}, "ranking": [],
+                "decision": {"action": "propose_hypotheses"}}
+    observations, stale = registered_observations(state, case, verify_ref)
+    definitions, studies = saved["hypotheses"], saved["investigations"]
+    tests = {name: review_attempt(study, state["tasks"].get(name), case, check_task)
+             for name, study in sorted(studies.items())}
+    for name, test in tests.items():
+        if "observation" in test:
+            observations[studies[name]["observable"]].append(test["observation"])
+    prior = saved.get("current", {}).get("hypotheses", {})
+    successors = {h["replaces"]: name for name, h in definitions.items() if h["replaces"]}
+    hypotheses = {name: assess_hypothesis(definition, case.reasoning["observables"], observations, prior.get(name, {}),
+                    sorted(study["id"] for study in studies.values()
+                           if name in study["targets"] and study["id"] in state["tasks"]), successors.get(name))
+                  for name, definition in definitions.items()}
+    superseded = {study["replaces"]: name for name, study in studies.items() if study["replaces"]}
+    invalid = invalid_prerequisites(studies, state["tasks"], check_task)
+    ranking = sorted((compare_study(study, hypotheses, tests, state, case, stale, superseded.get(name), invalid)
+                      for name, study in studies.items()), key=rank)
+    return {"question_id": state["research_question"], "hypotheses": hypotheses, "ranking": ranking,
+            "observations": observations, "stale_evidence": stale, "decision": select_next(ranking, hypotheses, tests, stale)}
+
+
+def generate(state, view, requested):
+    requested = view["decision"].get("investigation") if requested is None else identifier(requested)
+    choices = {study["id"]: study for study in view["ranking"]}
+    if requested is None:
+        return [], {}
+    chosen = choices.get(requested)
+    if chosen is None:
+        raise Blocked("Unknown investigation")
+    if requested in state["tasks"]:
+        return [], {}
+    method = ROUTES[chosen["route"]]
+    if (not method or not chosen["relevant_hypotheses"] or chosen["superseded_by"]
+            or chosen["stale_sources"]):
+        raise Blocked("Investigation is unavailable for task generation")
+    if not chosen["production"] and not chosen["ready"]:
+        raise Blocked("Local investigation requires current inputs and prerequisite tasks")
+    if chosen["incomplete_dependencies"]:
+        raise Blocked("Generate the prerequisite investigation first")
+    binding = {"question_id": view["question_id"], "study_id": requested, "observable": chosen["observable"],
+               "hypotheses": {h: {"version": view["hypotheses"][h]["version"], "expected": expected}
+                              for h, expected in chosen["predictions"].items()},
+               "investigation_sha256": sha256_json({k: chosen[k] for k in STUDY_FIELDS})}
+    row = dict(id=requested, objective=chosen["objective"], method=method,
+               role=director_plan.METHODS[method][0], depends_on=chosen["depends_on"], evidence=chosen["evidence"],
+               requirements=chosen["requires"], outputs=["report"], priority=1, resource_units=chosen["resource_units"],
+               reason="Question-scoped investigation selected from competing predictions", inputs=chosen["inputs"],
+               replaces=chosen["replaces"] if chosen["replaces"] in state["tasks"] else None)
+    return [row], {requested: binding}

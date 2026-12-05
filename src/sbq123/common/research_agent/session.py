@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes, sha256_json
 from sbq123.common.evidence.trust import project_document
-from . import director_plan, planning, session_store, session_tasks
+from . import director_plan, planning, reasoning, session_store, session_tasks
 from .contracts import Blocked, decode, fields, identifier, string
 from .experimental_evidence import inventory
 from .planning_contract import ids
@@ -68,8 +68,10 @@ def task_evidence(state, key):
     if key not in state["tasks"]:
         raise ValueError("Unknown research task")
     task = state["tasks"][key]
-    focus = task.get("director", {}).get("inputs", {}).get("focus", [])
-    return evidence_basis(state, task["identity"]["evidence"], task["requirements"] + focus)
+    options = task.get("director", {})
+    focus = options.get("inputs", {}).get("focus", [])
+    tested = [options["investigation"]["observable"]] if "investigation" in options else []
+    return evidence_basis(state, task["identity"]["evidence"], task["requirements"] + focus + tested)
 
 
 def rows(state, output_issues=None):
@@ -145,6 +147,8 @@ def create(path, filename, scope):
         if case.tasks:
             raise ValueError("A Director task-plan case starts with the research objective, not preassigned tasks")
         state["director_budget"] = case.director_budget
+        if case.reasoning is not None:
+            state["research_question"] = case.reasoning["question_id"]
         state["limitations"] = ["Research planning only. Owning modules retain scientific and execution authority."]
         director_plan.advance_batch(state, case)
     for key, objective in case.tasks.items():
@@ -164,6 +168,8 @@ def inspect(path, version=None):
         if state.get("director_budget"):
             state["output_issues"] = director_output_issues(state)
         effective = rows(state)
+        if state.get("research_question"):
+            state["reasoning"] = research_snapshot(state)
         del state["decisions"]
         if state.get("director_budget"):
             state["director_plan"] = director_plan.schedule(effective, state["director_budget"])
@@ -291,7 +297,7 @@ def accept_message(state, case, research, reply, reason, transport=None):
 def extend_case(state, case, filename):
     new = Case(filename)
     if (not new.planning or new.goal != case.goal or new.tasks != case.tasks
-            or new.director_budget != case.director_budget):
+            or new.director_budget != case.director_budget or new.reasoning != case.reasoning):
         raise ValueError("Case update changes the research goal or initial tasks")
     if case.kind == "scoped_research" and (new.kind != case.kind or new.question != case.question):
         raise ValueError("Case update changes the scoped research question")
@@ -411,14 +417,23 @@ def verify_execution(task, key):
 def validate_proposal_evidence(state, case, drafts):
     validate_refs(state, case, (ref for draft in drafts
                                 for ref in evidence_basis(state, draft["evidence"],
-                                    draft["requirements"] + draft.get("method_inputs", {}).get("focus", []))))
+                                    draft["requirements"] + draft.get("method_inputs", {}).get("focus", [])
+                               + ([draft["method_inputs"]["investigation"]["observable"]]
+                                  if "investigation" in draft.get("method_inputs", {}) else []))))
 
 
 def director_message(state, case, reply, transport=None):
     if not isinstance(reply, dict):
         raise ValueError("Expected a Director message")
     before = rows(state)
+    if reply.get("type") in ("hypothesis_review", "investigate"):
+        return research_message(state, case, reply, before, transport)
     if reply.get("type") == "task_plan":
+        if state.get("research_question"):
+            reserved = state["decisions"].get(reasoning.key(state), {}).get("investigations", {})
+            if isinstance(reply.get("tasks"), list) and any(isinstance(row, dict) and row.get("id") in reserved
+                                                         for row in reply["tasks"]):
+                raise Blocked("Registered investigations use the investigation message")
         reason, created = director_plan.proposal(
             state, case, reply, lambda drafts: validate_proposal_evidence(state, case, drafts))
         refs = {ref for key in created for ref in task_evidence(state, key)}
@@ -444,7 +459,67 @@ def director_message(state, case, reply, transport=None):
     if reply["type"] == "request" or outcome["created"]:
         state["checkpoints"].append({"action": reply["type"], "result": outcome, "reason": reason,
                                      "response_sha256": sha256_json(reply), "transport": transport})
+    if state.get("research_question"):
+        research_snapshot(state, case, record=True)
     return dict(outcome, **checked)
+
+
+def research_snapshot(state, case=None, *, record=False, reason="Reassess current question evidence"):
+    if not state.get("research_question"):
+        return None
+    saved = state["decisions"].get(reasoning.key(state))
+    if not saved:
+        return {"question_id": state["research_question"], "hypotheses": {}, "ranking": [],
+                "decision": {"action": "propose_hypotheses"}}
+
+    def check_task(task):
+        verify_director_prerequisites(state, case, task)
+        verify_director_output(state, task)
+
+    try:
+        case = case if case is not None else checked_case(state)
+        view = reasoning.snapshot(state, case, lambda ref: verify_ref(state, case, ref), check_task)
+    except (Blocked, OSError, ValueError) as exc:
+        return {"question_id": state["research_question"], "state": "evidence_unavailable",
+                "decision": {"action": "request_current_evidence", "reason": str(exc)}}
+    previous = saved.get("current")
+    number = saved.get("version", 0)
+    if record and previous != view:
+        number += 1
+        saved.update(current=view, version=number)
+        state["checkpoints"].append({"action": "hypothesis_reassessment", "question_id": view["question_id"],
+                                     "version": number, "reason": reason, "result": view,
+                                     "plan_version": state["plan_version"]})
+    return dict(view, recorded_version=number, current_is_recorded=saved.get("current") == view)
+
+
+def research_message(state, case, reply, before, transport):
+    if not state.get("research_question"):
+        raise Blocked("Reasoning messages require an opted-in Director case")
+    if reply["type"] == "hypothesis_review":
+        reason = reasoning.admit(state, case, reply, lambda refs: validate_refs(state, case, refs))
+        created = []
+    else:
+        fields(reply, "type", "id")
+        view = research_snapshot(state, case)
+        if "ranking" not in view:
+            raise Blocked("Investigations require current question evidence")
+        drafts, bindings = reasoning.generate(state, view, reply["id"])
+        reason = "Materialize a question-scoped investigation"
+        created = []
+        if drafts:
+            _, created = director_plan.proposal(
+                state, case, {"type": "task_plan", "reason": reason, "tasks": drafts},
+                lambda rows: validate_proposal_evidence(state, case, rows), bindings)
+    evidence = {ref: state["evidence"][ref] for task in created for ref in task_evidence(state, task)}
+    revision(state, before, reason, evidence)
+    prior = state["decisions"].get(reasoning.key(state), {}).get("version")
+    current = research_snapshot(state, case, record=True, reason=reason)
+    if created or prior != current.get("recorded_version"):
+        state["checkpoints"].append({"action": reply["type"], "reason": reason, "result": created,
+                                     "response_sha256": sha256_json(reply), "transport": transport,
+                                     "plan_version": state["plan_version"]})
+    return {"created": created, "question_id": state["research_question"], "decision": current["decision"]}
 
 
 def verify_director_output(state, key):
@@ -482,6 +557,9 @@ def verify_director_prerequisites(state, case, key):
             continue
         visited.add(dep)
         task = tasks[dep]
+        binding = task.get("director", {}).get("investigation")
+        if binding:
+            reasoning.verify_task_definition(state, task, binding)
         if dep != key and task["phase"] != "completed":
             raise Blocked("Planned prerequisite is incomplete: " + dep)
         missing = director_plan.missing_inputs(state, task)

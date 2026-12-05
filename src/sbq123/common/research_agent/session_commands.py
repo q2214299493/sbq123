@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from sbq123.common.artifacts.artifact_io import sha256_json
-from . import director_plan, execution_engine, planning, session, session_store
+from . import director_plan, execution_engine, planning, reasoning, session, session_store
 from .contracts import Blocked, decode, fields, identifier, string
 from .model_adapter import configuration, live_session, live_turn, prompt
 from .planning_contract import ids
@@ -96,6 +96,7 @@ def dispatch(state, command):
         if op in ("reconcile", "transition") and state["tasks"][result]["execution"]:
             trigger["execution_observation"] = state["tasks"][result]["execution"]["sha256"]
     session.revision(state, before, reason, trigger, details)
+    session.research_snapshot(state, case, record=True)
     # Repeating an identical task declaration returns its existing ID without another checkpoint.
     if op != "add-task" or result not in before:
         state["checkpoints"].append({"action": op, "reason": reason, "result": result,
@@ -132,6 +133,8 @@ def model_step(path, config, seconds, expected=None):
     director = bool(start.get("director_budget"))
     payload = director_payload(start, case) if director else adaptive_payload(start, case)
     instructions = director_plan.INSTRUCTIONS if director else planning.instructions_for(case.kind)
+    if case.reasoning is not None:
+        instructions += reasoning.INSTRUCTIONS
     deadline = time.monotonic() + seconds
     with live_session(configuration(config), deadline, instructions) as channel:
         raw, binding = live_turn(channel, payload)
@@ -154,7 +157,11 @@ def model_step(path, config, seconds, expected=None):
 def director_payload(state, case):
     observations = [session.verify_ref(state, case, key) for key in state["read_order"]]
     effective = session.rows(state, session.director_output_issues(state))
-    return director_plan.review_snapshot(state, case, effective, observations)
+    payload = director_plan.review_snapshot(state, case, effective, observations)
+    if case.reasoning is not None:
+        payload.update(reasoning_contract=reasoning.contract(), reasoning_case=case.reasoning,
+                       reasoning=session.research_snapshot(state, case))
+    return payload
 
 
 def adaptive_payload(start, case):

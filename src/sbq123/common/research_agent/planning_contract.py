@@ -99,6 +99,14 @@ def compare(rows, selected, task, dependencies, assessment, observations):
     return actions
 
 
+def hypothesis_status(support, contrary):
+    if support and contrary:
+        return "contested"
+    if support:
+        return "supported"
+    return "challenged" if contrary else "unresolved"
+
+
 def hypothesis(row, task, dependencies, assessment, previous):
     fields(row, "id", "description", "about", "expects", "reason")
     about, expects = row["about"], row["expects"]
@@ -108,14 +116,7 @@ def hypothesis(row, task, dependencies, assessment, previous):
     found = assessment[about]
     support = found[expects]
     contrary = found["unmet" if expects == "met" else "met"]
-    if support and contrary:
-        status = "contested"
-    elif support:
-        status = "supported"
-    elif contrary:
-        status = "challenged"
-    else:
-        status = "unresolved"
+    status = hypothesis_status(support, contrary)
     stable_id = identifier(row["id"])
     result = dict(id=stable_id, scope=task, description=string(row["description"]), about=about, expects=expects,
                   supporting=support, contradicting=contrary, unresolved=[] if status == "supported" else [about],

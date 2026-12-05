@@ -65,7 +65,7 @@ def advance_batch(state, case):
         state["batch"] += 1
 
 
-def task_draft(row, state, case, catalog):
+def task_draft(row, state, case, catalog, investigation=None):
     fields(row, *TASK_FIELDS, *(["inputs"] if "inputs" in row else []))
     key = identifier(row["id"])
     method = identifier(row["method"])
@@ -94,6 +94,9 @@ def task_draft(row, state, case, catalog):
                                              "Task resource units"), replaces=predecessor)
     if "inputs" in row:
         properties["inputs"] = inputs
+    if investigation is not None:
+        draft["method_inputs"] = dict(inputs, investigation=investigation)
+        properties["investigation"] = investigation
     return draft, properties
 
 
@@ -111,7 +114,7 @@ def dependency_ids(tasks, declared):
     return sorted(resolved)
 
 
-def proposal(state, case, reply, validate_evidence):
+def proposal(state, case, reply, validate_evidence, investigations=None):
     fields(reply, "type", "reason", "tasks")
     reason = string(reply["reason"])
     raw = reply["tasks"]
@@ -122,7 +125,9 @@ def proposal(state, case, reply, validate_evidence):
     catalog = tasks.keys() | set(keys)
     if len(set(keys)) != len(keys) or len(catalog) > 64:
         raise ValueError("Duplicate task identity or research task budget exceeded")
-    drafts = {key: task_draft(row, state, case, catalog) for key, row in zip(keys, raw, strict=True)}
+    bindings = investigations or {}
+    drafts = {key: task_draft(row, state, case, catalog, bindings.get(key))
+              for key, row in zip(keys, raw, strict=True)}
     validate_evidence([draft for draft, _ in drafts.values()])
     digest = sha256_json(reply)
     # A previously admitted message cannot rewind a host override or later supersession.

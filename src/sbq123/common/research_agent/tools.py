@@ -34,7 +34,8 @@ class Case:
         experimental = scoped and isinstance(case, dict) and "experiment" in case
         director = scoped and "director_budget" in case
         fields(case, "kind", "goal", "tasks", "evidence", *optional,
-               *(["experiment"] if experimental else []), *(["director_budget"] if director else []))
+               *(["experiment"] if experimental else []), *(["director_budget"] if director else []),
+               *(["reasoning"] if director and "reasoning" in case else []))
         self.director_budget = None
         if director:
             from .director_plan import budget
@@ -55,6 +56,10 @@ class Case:
             raise ValueError("Invalid evidence catalog")
         self.entries = case["evidence"]
         self.planning = planning_case(case["planning"], self.tasks, self.entries) if adaptive else None
+        self.reasoning = None
+        if "reasoning" in case:
+            from .reasoning import manifest
+            self.reasoning = manifest(case["reasoning"], self.planning["requirements"])
         for key, entry in self.entries.items():
             identifier(key)
             fields(entry, "file", "sha256")

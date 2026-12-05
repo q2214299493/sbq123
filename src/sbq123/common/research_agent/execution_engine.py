@@ -38,7 +38,10 @@ def result_of(task):
 def input_stamp(state, key):
     task = state["tasks"][key]
     refs = session.task_evidence(state, key)
-    scope = set(task["requirements"]) | set(task["director"].get("inputs", {}).get("focus", []))
+    options = task["director"]
+    scope = set(task["requirements"]) | set(options.get("inputs", {}).get("focus", []))
+    if "investigation" in options:
+        scope.add(options["investigation"]["observable"])
     return {
         "task_fingerprint": task["fingerprint"],
         "inputs": task["director"].get("inputs", {}),
@@ -111,6 +114,8 @@ def build_context(state, case, key, execution_id):
                   conditions=task["identity"]["conditions"], inputs=inputs, outputs=task["director"]["outputs"],
                   evidence=stamp["evidence"], source=source, source_hashes=source_hashes,
                   observations=summary, dependencies=dependencies)
+    if "investigation" in task["director"]:
+        packet["investigation"] = task["director"]["investigation"]
     fingerprint = sha256_json(packet)
     packet["binding"] = dict(session_id=state["session_id"], task_id=key, execution_id=execution_id,
                              input_fingerprint=fingerprint)
@@ -248,6 +253,8 @@ def complete(state, key, attempt, packet=None, response=None, category=None, rea
                      {"execution_id": attempt["execution_id"], "result_sha256": observation["sha256"]})
     state["checkpoints"].append({"action": "specialist_result", "task": key, "execution_id": attempt["execution_id"],
                                  "sha256": observation["sha256"], "phase": phase, "plan_version": state["plan_version"]})
+    if "investigation" in task["director"]:
+        session.research_snapshot(state, record=True, reason="Reassess validated Specialist attempt")
     return {"task": key, "execution_id": attempt["execution_id"], "phase": task["phase"], "failure": failure}
 
 
