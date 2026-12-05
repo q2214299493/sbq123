@@ -10,8 +10,16 @@ from .planning_contract import hypothesis_status, ids
 INSTRUCTIONS = """
 A reasoning-enabled Director case accepts {"type":"hypothesis_review","reason":...,
 "hypotheses":[...],"investigations":[...]} and {"type":"investigate","id":null}.
-See reasoning_contract and the question snapshot for the exact fields. A review proposes
-predictions and tests. Observations, decisions, versions and authority are host-owned.
+Use all hypothesis_fields and investigation_fields exactly once for each row. Use
+"replaces": null for a new row. assumptions and failure_modes are arrays of text strings.
+Use reasoning_contract and reasoning_case.observables for the remaining field values. In each hypothesis,
+predictions maps observable IDs to "met" or "unmet". falsification_conditions is a nonempty
+array of those prediction IDs in the hypothesis scope. Explain scientific counterexamples
+in the description, assumptions or uncertainty fields. An investigation targets only
+hypotheses that predict its observable. See execution_inputs for Specialist input fields.
+For an evidence review, inputs.focus is an array of requirement IDs. For an external
+request, give empty inputs and never use the request as an executable dependency.
+Observations, decisions, versions and authority are host-owned.
 Use a new ID and replaces to revise an identity. Do not infer mechanism from coordinates.
 Null investigate selects the highest-ranked ready local test. A named production test
 only adds an awaiting-approval intention. External routes are requests, not executable tools.

@@ -1,9 +1,11 @@
 """Question-scoped decisions through the actual Research Session and Specialist engine."""
 from hashlib import sha256
 import json
+from contextlib import contextmanager
 
 import pytest
 
+from sbq123.common.artifacts.artifact_io import sha256_json
 from sbq123.common.research_agent import execution_engine, session, session_commands, session_store
 from sbq123.common.research_agent.contracts import Blocked
 from test_execution_engine import cli
@@ -90,6 +92,47 @@ def ranked(view, name):
 
 def investigate(db, name):
     return send(db, {"type": "investigate", "id": name})["created"]
+
+
+def test_live_director_prompt_explains_registered_falsification_conditions(tmp_path, monkeypatch):
+    db = setup(tmp_path)
+    snapshots = []
+
+    @contextmanager
+    def channel(settings, deadline, instructions):
+        snapshots.append(instructions)
+        yield None
+
+    def reply(_, payload):
+        observable = payload["reasoning_case"]["observables"]["contact"]
+        assert observable["scope"] == "geometry"
+        assert 'predictions maps observable IDs to "met" or "unmet"' in snapshots[0]
+        assert "array of those prediction IDs in the hypothesis scope" in snapshots[0]
+        assert "assumptions and failure_modes are arrays of text strings" in snapshots[0]
+        assert "inputs.focus is an array of requirement IDs" in snapshots[0]
+        assert "at most 64 ASCII letters, digits" in snapshots[0]
+        if not payload["reasoning"]["hypotheses"]:
+            proposal = {"type": "hypothesis_review", "reason": "Test the registered contact observable",
+                        "hypotheses": geometry_hypotheses(),
+                        "investigations": [study("compare-contact", ["high", "low"])]}
+        else:
+            proposal = {"type": "task_plan", "reason": "Record an independent evidence inventory",
+                        "tasks": [{"id": "evidence-inventory", "objective": "Review scoped evidence",
+                                   "method": "review_evidence", "role": "mechanism_literature",
+                                   "depends_on": [], "evidence": ["initial"], "requirements": [],
+                                   "outputs": ["evidence_report"], "priority": 1, "resource_units": 1,
+                                   "reason": "Document the current evidence", "replaces": None}]}
+        return json.dumps(proposal), {"input_sha256": sha256_json(payload)}
+
+    monkeypatch.setattr(session_commands, "configuration", lambda _: None)
+    monkeypatch.setattr(session_commands, "live_session", channel)
+    monkeypatch.setattr(session_commands, "live_turn", reply)
+    state, result = session_commands.model_step(db, None, 10)
+    assert result["decision"]["investigation"] == "compare-contact"
+    assert state["checkpoints"][-1]["transport"]["input_sha256"]
+    state, result = session_commands.model_step(db, None, 10)
+    assert result["created"] == ["evidence-inventory"]
+    assert state["checkpoints"][-1]["transport"]["input_sha256"]
 
 
 def test_competition_conflict_scope_and_history(tmp_path):
