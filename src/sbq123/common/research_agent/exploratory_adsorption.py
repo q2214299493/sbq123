@@ -1,5 +1,6 @@
 """Evidence-bound, unapproved starting geometries using the AdsMind placement worker."""
 from io import BytesIO, StringIO
+import json
 from itertools import combinations
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,11 +22,21 @@ SCHEMA = "sbq123-exploratory-adsorption/1"
 SLAB_PBC = [True, True, False]
 PLACEMENT = ("site", "fragment", "sha256", "surface_atom", "binding_atom", "rotation", "offset_A",
              "contact_bounds_A")
+OUTERMOST_BAND_A = .10
+FLAT_LAYER_TOLERANCE_A = .02
+MAPPED_INPUTS = tuple("alternatives[].placements[]." + key for key in PLACEMENT)
+
+
+class NeedsPlacementInput(Blocked):
+    def __init__(self, reason, missing):
+        super().__init__(reason)
+        self.missing = list(missing)
 
 
 def request_fields(record, names):
     if isinstance(record, dict) and (missing := set(names) - record.keys()):
-        raise Blocked("Supply adsorption input: " + ", ".join(sorted(missing)))
+        raise NeedsPlacementInput("Supply adsorption input: " + ", ".join(sorted(missing)),
+                                  sorted(missing))
     return fields(record, *names)
 
 
@@ -45,9 +56,11 @@ def evidence(basis, sources):
 def square_sites(slab, outward, count):
     """One local representative per square-net site, with no facet-name inference."""
     height = slab.positions @ outward
-    top = np.flatnonzero(height.max()-height <= .10)
-    if len(top) != count or len(top) < 9 or len(set(slab.numbers[top])) != 1:
-        raise Blocked("Supply mapped support indices and offsets: no verified single-element square top layer")
+    top = np.flatnonzero(height.max()-height <= OUTERMOST_BAND_A)
+    if (len(top) != count or len(top) < 9 or len(set(slab.numbers[top])) != 1
+            or np.ptp(height[top]) > FLAT_LAYER_TOLERANCE_A + 1e-12):
+        raise NeedsPlacementInput("Suggested mode requires a flat, single-element square top layer",
+                                  MAPPED_INPUTS)
     points = slab.positions[top]
     delta, length = find_mic((points[None, :, :]-points[:, None, :]).reshape(-1,3), slab.cell, slab.pbc)
     length = length.reshape(len(top),len(top))
@@ -55,7 +68,7 @@ def square_sites(slab, outward, count):
     shortest = float(np.min(length))
     near = np.isclose(length, shortest, atol=.025, rtol=0)
     if shortest < .8 or not np.all(near.sum(axis=1)==4):
-        raise Blocked("Supply mapped support indices and offsets: square coordination is unresolved")
+        raise NeedsPlacementInput("Square coordination is unresolved", MAPPED_INPUTS)
     vectors = delta.reshape(len(top),len(top),3)[0]
     adjacent = np.flatnonzero(near[0])
     for a,b in combinations(adjacent,2):
@@ -69,18 +82,18 @@ def square_sites(slab, outward, count):
                 "top": (np.zeros(3), [int(top[0])]),
                 "bridge": (v/2, [int(top[0]), int(top[a])]),
                 "fourfold": ((v+w)/2, [int(top[0]), int(top[a]), int(top[b]), int(top[corner])])}
-    raise Blocked("Supply mapped support indices and offsets: cannot close a square in the exposed layer")
+    raise NeedsPlacementInput("Cannot close a square in the exposed layer", MAPPED_INPUTS)
 
 
 def suggest(spec, slab, outward, count, data):
     request_fields(spec, ("site_model", "fragment", "fragment_sha256", "contact_A", "sites"))
     if spec["site_model"] != "square_net":
-        raise Blocked("Supply a mapped placement or select the supported square-net suggestion model")
+        raise NeedsPlacementInput("Only the square-net suggestion model is supported", MAPPED_INPUTS)
     raw = data.get(identifier(spec["fragment"]))
     if raw is None or sha256_bytes(raw) != spec["fragment_sha256"]:
         raise Blocked("Suggestion needs the exact adsorbate fragment")
     if len(structure(raw,"xyz",[False,False,False])) != 1:
-        raise Blocked("Supply binding atom, rotation and offset for a molecular adsorbate")
+        raise NeedsPlacementInput("Suggested mode supports only a monatomic fragment", MAPPED_INPUTS)
     contact = number(spec["contact_A"], .65, 7.9)
     anchor, options = square_sites(slab,outward,count)
     if not isinstance(spec["sites"],list) or not spec["sites"]:
@@ -90,7 +103,7 @@ def suggest(spec, slab, outward, count, data):
         request_fields(item, ("site", "basis"))
         site = identifier(item["site"])
         if site not in options:
-            raise Blocked("Square-net suggestion supports top, bridge and fourfold")
+            raise NeedsPlacementInput("Square-net suggestion supports top, bridge and fourfold", MAPPED_INPUTS)
         offset, support = options[site]
         tangent = offset-(offset@outward)*outward
         height2 = contact**2-tangent@tangent
@@ -133,6 +146,55 @@ def format_receipt(destination, stage, output_name, atoms, poscar):
                 minimum_interatomic_distance_A=float(np.min(neighbor_list("d",atoms,8.5))))
 
 
+def coverage_basis(coverage, slab, outward, outer, mode):
+    """Resolve the exact denominator and the anchor indices it represents."""
+    count = coverage["surface_sites"]
+    if "local_anchor_indices" in coverage:
+        if mode != "user_specified":
+            raise NeedsPlacementInput("Suggested mode uses the outermost band as its denominator",
+                                      MAPPED_INPUTS)
+        indices = coverage["local_anchor_indices"]
+        if (not isinstance(indices, list)
+                or any(type(idx) is not int or not 0 <= idx < len(slab) for idx in indices)
+                or len(indices) != count or len(set(indices)) != count):
+            raise Blocked("Local coverage denominator must match unique, valid anchor indices")
+        return "mapped_local_anchors", set(indices)
+    indices = set(np.flatnonzero(outer - slab.positions @ outward <= OUTERMOST_BAND_A).tolist())
+    if count != len(indices):
+        raise Blocked(f"Coverage denominator {count} differs from {len(indices)} atoms in the "
+                      f"{OUTERMOST_BAND_A:g} A outermost face band; use mapped local anchors for recesses")
+    return "outermost_face_band", indices
+
+
+def build_alternative(placements, n, allowed_roots, sources, data, slab, outward, outer):
+    if not isinstance(placements, list) or len(placements) != n:
+        raise Blocked("Each alternative must match the declared adsorbate count")
+    placements = [request_fields(place, PLACEMENT) for place in placements]
+    roots = [place["surface_atom"] for place in placements]
+    if any(type(root) is not int or root not in allowed_roots for root in roots):
+        raise Blocked("Surface anchor is outside the declared coverage basis")
+    if len(set(roots)) != n or len({identifier(place["site"]) for place in placements}) != n:
+        raise Blocked("Duplicate site label or substrate anchor within one alternative")
+    atoms = slab.copy()
+    placed = [append_reviewed_fragment(atoms, place, sources, data, slab, outward, outer)
+              for place in placements]
+    validate_geometry(atoms)
+    periodic = atoms.copy()
+    periodic.pbc = True
+    validate_geometry(periodic)
+    return atoms, placed
+
+
+def checked_coverage_receipt(coverage, site_basis, allowed_roots, observed_roots):
+    fraction = coverage["adsorbates"] / coverage["surface_sites"]
+    if site_basis == "mapped_local_anchors":
+        if observed_roots != allowed_roots:
+            raise Blocked("Local coverage includes unverified anchors that no alternative uses")
+        return dict(coverage, site_count_basis=site_basis, ML=None, local_site_fraction=fraction)
+    return dict(coverage, site_count_basis=site_basis, ML=fraction,
+                outermost_band_width_A=OUTERMOST_BAND_A)
+
+
 def generate_exploratory(sources,data,recipe,plan,output):
     mode = plan.get("mode")
     choice = {"user_specified":"alternatives","suggested":"suggestion"}.get(mode)
@@ -145,7 +207,10 @@ def generate_exploratory(sources,data,recipe,plan,output):
             or sha256_bytes(raw)!=plan["slab_sha256"] or plan["slab_sha256"]!=sources[recipe["slab"]]["sha256"]
             or identifier(plan["surface_family"])!=recipe["surface_family"] or plan["face"] not in ("top","bottom")):
         raise Blocked("Exploratory placement must bind the exact plan, slab and face")
-    coverage = request_fields(plan["coverage"], ("adsorbates","surface_sites"))
+    coverage_fields = ("adsorbates", "surface_sites")
+    if isinstance(plan["coverage"], dict) and "local_anchor_indices" in plan["coverage"]:
+        coverage_fields += ("local_anchor_indices",)
+    coverage = request_fields(plan["coverage"], coverage_fields)
     n = coverage["adsorbates"]
     count = coverage["surface_sites"]
     if type(n) is not int or type(count) is not int or not 1<=n<=4 or not n<=count:
@@ -154,6 +219,10 @@ def generate_exploratory(sources,data,recipe,plan,output):
     if np.linalg.det(slab.cell.array)<=0 or count>len(slab):
         raise Blocked("Expected a right-handed slab and a bounded surface-site denominator")
     outward,outer = slab_face(slab,plan["face"])
+    if mode == "suggested" and n != 1:
+        raise NeedsPlacementInput("Suggested mode places exactly one adsorbate per candidate", MAPPED_INPUTS)
+    site_basis, allowed_roots = coverage_basis(coverage, slab, outward, outer, mode)
+    observed_roots = set()
     alternatives = (suggest(plan[choice],slab,outward,count,data) if mode=="suggested" else plan[choice])
     if not isinstance(alternatives,list) or not 1<=len(alternatives)<=4:
         raise Blocked("Supply one to four supported alternatives")
@@ -165,33 +234,28 @@ def generate_exploratory(sources,data,recipe,plan,output):
         if key in pending:
             raise Blocked("Alternative IDs must be unique")
         basis = evidence(row["basis"],sources)
-        if not isinstance(row["placements"],list) or len(row["placements"])!=n:
-            raise Blocked("Each alternative must match the declared adsorbate count")
-        atoms = slab.copy()
-        placed = [append_reviewed_fragment(atoms,request_fields(place,PLACEMENT),sources,data,slab,outward,outer)
-                  for place in row["placements"]]
-        if len({p["site"] for p in placed}) != n:
-            raise Blocked("Duplicate placements within one alternative")
-        validate_geometry(atoms)
-        periodic = atoms.copy()
-        periodic.pbc = True
-        validate_geometry(periodic)
+        atoms, placed = build_alternative(row["placements"], n, allowed_roots, sources,
+                                          data, slab, outward, outer)
+        observed_roots.update(item["surface_atom_0based"] for item in placed)
         for prior, _, _, _ in pending.values():
             if prior.get_chemical_symbols() == atoms.get_chemical_symbols():
                 _, distances = find_mic(prior.positions-atoms.positions, slab.cell, slab.pbc)
                 if np.max(distances) <= 1e-6:
                     raise Blocked("Duplicate alternative geometry")
         pending[key] = (atoms,placed,basis,row.get("support",[]))
+    coverage_receipt = checked_coverage_receipt(coverage, site_basis, allowed_roots, observed_roots)
+
     if output.exists():
         raise FileExistsError(output)
     with TemporaryDirectory(prefix=".exploratory-", dir=output.parent) as directory:
         stage = Path(directory)/"payload"
         stage.mkdir()
-        write_candidates(stage,output.name,pending,slab,raw,plan,sources[recipe["plan"]]["sha256"],outward,outer)
+        write_candidates(stage,output.name,pending,slab,raw,plan,sources[recipe["plan"]]["sha256"],
+                         outward,outer,coverage_receipt)
         stage.rename(output)
 
 
-def write_candidates(stage,output_name,pending,slab,raw,plan,plan_sha,outward,outer):
+def write_candidates(stage,output_name,pending,slab,raw,plan,plan_sha,outward,outer,coverage):
     result = {}
     for key,(atoms,placed,basis,support) in pending.items():
         folder = stage/key
@@ -204,9 +268,8 @@ def write_candidates(stage,output_name,pending,slab,raw,plan,plan_sha,outward,ou
             placement["output_indices_0based"] = [mapping[i] for i in placement.pop("atoms")]
             placement["parent_atom_output_index_0based"] = mapping[placement["surface_atom_0based"]]
         receipt.update(format_receipt(folder,stage,output_name,atoms,poscar))
-        coverage = plan["coverage"]
         receipt.update(path=receipt["formats"]["POSCAR"]["path"],mode=plan["mode"],basis=basis,
-            coverage=dict(coverage,ML=coverage["adsorbates"]/coverage["surface_sites"]), support_indices_0based=support,
+            coverage=coverage, support_indices_0based=support,
             recommended_start=plan["mode"]=="suggested" and key==next(iter(pending)),
             support_output_indices_0based=[mapping[i] for i in range(len(slab))], placements=placed,
             slab_sha256=plan["slab_sha256"],placement_sha256=plan_sha,
@@ -228,3 +291,18 @@ def explore(manifest,output):
     if plan.get("schema")!=SCHEMA:
         raise Blocked("This command accepts only an explicit exploratory AdsMind plan")
     generate_exploratory(sources,data,recipe,plan,output)
+
+
+def cli(manifest, output):
+    try:
+        explore(manifest, output)
+    except NeedsPlacementInput as exc:
+        response = {"status": "NEEDS_INPUT", "reason": str(exc), "missing": exc.missing}
+        if exc.missing[0].startswith("alternatives[]."):
+            response["input_mode"] = "user_specified"
+        print(json.dumps(response))
+        return 2
+    except Blocked as exc:
+        print(json.dumps({"status": "REJECTED", "reason": str(exc)}))
+        return 2
+    return 0

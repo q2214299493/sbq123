@@ -15,19 +15,25 @@ def bounded_geometry(path, read_structure):
 
 def generate(manifest, output):
     doc = decode(manifest.read_bytes())
-    return generate_from_sources(manifest.parent, doc["sources"], doc["recipe"], output)
+    return generate_from_sources(manifest.parent, doc["sources"], doc["recipe"], output, reviewed_only=True)
 
 
-def generate_from_sources(root, sources, recipe, output):
+def generate_from_sources(root, sources, recipe, output, *, reviewed_only=False):
     # The parent supplies a private snapshot. The model supplies no paths or arguments.
     data = {k: source_bytes(root, ref) for k, ref in sources.items()}
     plan = decode(data[recipe["plan"]])
     if plan.get("schema") == "sbq123-exploratory-adsorption/1":
+        if reviewed_only:
+            raise Blocked("Reviewed atomistic assignment cannot accept an exploratory adsorption plan")
         from .exploratory_adsorption import generate_exploratory
         return generate_exploratory(sources, data, recipe, plan, output)
     if plan.get("schema") == "sbq123-reviewed-rigid-adsorption/1":
         return reviewed_rigid_geometry(sources, data, recipe, plan, output)
 
+    return generate_legacy(root, sources, data, recipe, plan, output)
+
+
+def generate_legacy(root, sources, data, recipe, plan, output):
     from sbq123.common.compat import activate
     activate("mkm")
     from scripts.adsmind_lite.core import detect_surface_sites, generate_candidates, validate_candidates

@@ -3,7 +3,7 @@ import json
 import sys
 from hashlib import sha256
 
-from ase.build import fcc100
+from ase.build import fcc100, fcc111, molecule
 from ase.io import read, write
 import numpy as np
 import pytest
@@ -113,7 +113,8 @@ def test_one_user_placement_through_director_geometry_adapter(tmp_path,inputs):
 
 @pytest.mark.parametrize("change,reason",[
     ("no_offset","offset_A"),("stale_fragment","exact fragment"),("buried","through the selected slab face"),
-    ("invalid_basis","registered evidence source"),("bad_coverage","denominator"),("duplicate","Duplicate alternative geometry")])
+    ("invalid_basis","registered evidence source"),("bad_coverage","denominator"),
+    ("wrong_count","differs from 9"),("duplicate","Duplicate alternative geometry")])
 def test_explicit_invalid_input_never_writes(tmp_path,inputs,change,reason):
     slab,files,plan = inputs
     placement = user_plan(slab,files,plan)
@@ -127,6 +128,8 @@ def test_explicit_invalid_input_never_writes(tmp_path,inputs,change,reason):
         plan["alternatives"][0]["basis"]["source"] = "unknown"
     elif change=="bad_coverage":
         plan["coverage"]["surface_sites"] = 100
+    elif change=="wrong_count":
+        plan["coverage"]["surface_sites"] = 2
     else:
         plan["alternatives"].append(dict(plan["alternatives"][0],id="same_elsewhere"))
     request,_,_ = manifest(tmp_path,files,plan)
@@ -147,3 +150,68 @@ def test_old_review_schema_still_requires_independent_approval(tmp_path,inputs,m
     with pytest.raises(Blocked,match="independent exact"):
         generate_from_sources(tmp_path,files,recipe,target)
     assert not target.exists()
+
+
+def cli_result(monkeypatch, capsys, source, output):
+    monkeypatch.setattr(sys, "argv", ["sbq123", "explore-adsorption", "--manifest", str(source),
+                                     "--out", str(output)])
+    assert main() == 2 and not output.exists()
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("feature", ["buckled", "mixed", "hexagonal", "molecule", "two"])
+def test_suggested_scope_returns_the_mapped_input_path(tmp_path, inputs, monkeypatch, capsys, feature):
+    slab, files, plan = inputs
+    slab_path = tmp_path / files["slab"]["path"]
+    fragment = tmp_path / files["sulfur"]["path"]
+    if feature == "two":
+        plan["coverage"]["adsorbates"] = 2
+    elif feature == "molecule":
+        write(fragment, molecule("CO2"))
+        files["sulfur"] = file_ref(fragment)
+        plan["suggestion"]["fragment_sha256"] = files["sulfur"]["sha256"]
+    else:
+        root = int(np.argmax(slab.positions[:, 2]))
+        if feature == "buckled":
+            slab.positions[root, 2] += .05
+        elif feature == "mixed":
+            slab[root].symbol = "Fe"
+        else:
+            slab = fcc111("Ni", size=(3, 4, 3), vacuum=8)
+            plan["coverage"]["surface_sites"] = 12
+        write(slab_path, slab)
+        files["slab"] = file_ref(slab_path)
+        plan["slab_sha256"] = files["slab"]["sha256"]
+    src, _, _ = manifest(tmp_path, files, plan)
+    result = cli_result(monkeypatch, capsys, src, tmp_path / "output")
+    assert result["status"] == "NEEDS_INPUT"
+    assert result["input_mode"] == "user_specified"
+    assert "alternatives[].placements[].rotation" in result["missing"]
+
+
+def test_local_anchor_coverage_and_duplicate_simultaneous_anchor(tmp_path, inputs, monkeypatch, capsys):
+    slab, files, plan = inputs
+    row = user_plan(slab, files, plan)
+    root = row["surface_atom"]
+    plan["coverage"] = dict(adsorbates=1, surface_sites=1, local_anchor_indices=[root])
+    src, _, _ = manifest(tmp_path, files, plan)
+    out = tmp_path / "local"
+    explore(src, out)
+    item = json.loads((out / "result.json").read_bytes())["requested"]["coverage"]
+    assert item == dict(adsorbates=1, surface_sites=1, local_anchor_indices=[root],
+                        site_count_basis="mapped_local_anchors", ML=None, local_site_fraction=1)
+    plan["coverage"] = dict(adsorbates=2, surface_sites=9)
+    plan["alternatives"][0]["placements"].append(dict(row, site="elsewhere", offset_A=[0.1, 0, 2.3]))
+    src, _, _ = manifest(tmp_path, files, plan)
+    result = cli_result(monkeypatch, capsys, src, tmp_path / "bad")
+    assert result["status"] == "REJECTED" and "Duplicate" in result["reason"]
+
+
+def test_reviewed_worker_rejects_exploratory_plan_before_geometry(tmp_path, inputs):
+    _, files, plan = inputs
+    source, _, _ = manifest(tmp_path, files, plan)
+    out = tmp_path / "reviewed"
+    from sbq123.common.research_agent.atomistic_geometry import generate
+    with pytest.raises(Blocked, match="Reviewed atomistic assignment cannot accept an exploratory"):
+        generate(source, out)
+    assert not out.exists()

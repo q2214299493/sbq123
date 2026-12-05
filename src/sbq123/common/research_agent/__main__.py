@@ -45,9 +45,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "explore-adsorption":
-            from .exploratory_adsorption import explore
-            explore(args.manifest, args.out)
-            return 0
+            from .exploratory_adsorption import cli
+            return cli(args.manifest, args.out)
         if args.command == "recover-structure":
             return structure_recovery.cli(args)
         if args.command == "characterize":
