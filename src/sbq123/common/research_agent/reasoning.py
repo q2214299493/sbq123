@@ -186,13 +186,30 @@ def verify_task_definition(state, task, binding):
     study = studies.get(binding["study_id"])
     if study is None or sha256_json(study) != binding["investigation_sha256"]:
         raise Blocked("Investigation definition is no longer bound to its task")
-    hypotheses = saved["hypotheses"]
-    retired = {row["replaces"] for row in hypotheses.values()}
-    if retired.intersection(binding["hypotheses"]):
-        raise Blocked("Investigation targets a superseded hypothesis")
     effective = director_plan.dependency_ids(state["tasks"], study["depends_on"])
     if effective != sorted(task["depends_on"]):
         raise Blocked("Investigation dependencies differ from the admitted test")
+
+
+def retired_hypotheses(state):
+    if not state.get("research_question"):
+        return set()
+    definitions = state["decisions"].get(key(state), {}).get("hypotheses", {})
+    return {row["replaces"] for row in definitions.values() if row["replaces"]}
+
+
+def targets_retired(targets, retired):
+    return bool(targets) and retired.issuperset(targets)
+
+
+def annotate_retired_tasks(state, rows):
+    retired = retired_hypotheses(state)
+    if not retired:
+        return
+    for row in rows.values():
+        binding = row.get("director", {}).get("investigation", {})
+        if row["status"] == "ready" and targets_retired(binding.get("hypotheses"), retired):
+            row.update(status="blocked", investigation_issue="All targeted hypotheses were superseded")
 
 
 def reference(source, digest, value, authority, **details):
@@ -242,28 +259,28 @@ def measured_value(data, rule):
     return value
 
 
-def review_attempt(study, task, case, check_task):
+def review_attempt(study, task, case, check_task, retired):
     if task is None:
-        return {"status": "TEST_PROPOSED"}
+        status = "TEST_SUPERSEDED" if targets_retired(study["targets"], retired) else "TEST_PROPOSED"
+        return {"status": status}
     binding = task.get("director", {}).get("investigation", {})
     if binding.get("investigation_sha256") != sha256_json(study):
         return {"status": "TEST_STALE", "reason": "Task does not bind the admitted investigation"}
     phase = task["phase"]
-    method = ROUTES[study["route"]]
-    if method and director_plan.METHODS[method][1] and phase not in session_tasks.TERMINAL:
-        return {"status": "TEST_AWAITING_APPROVAL", "phase": phase}
     attempts = task.get("attempts", [])
-    if phase != "completed" or not attempts:
-        flags = {"failed": "TEST_FAILED", "cancelled": "TEST_CANCELLED", "superseded": "TEST_SUPERSEDED",
-                 "running": "TEST_RUNNING"}
-        return {"status": flags.get(phase, "TEST_PROPOSED"), "phase": phase}
-    result = attempts[-1]["result"]
-    info = {"status": "TEST_EXECUTED", "task": study["id"], "execution_id": result["execution_id"],
-            "sha256": task["validated_outputs"]["sha256"]}
+    if phase != "completed":
+        return pending_test(study, binding, phase, attempts, retired)
+    if not attempts:
+        return {"status": "TEST_STALE", "reason": "Completed investigation lacks a Specialist attempt"}
+
+    # Validate the recorded handoff even if its original hypothesis targets have since retired.
+    info = {"task": study["id"], "execution_id": attempts[-1]["execution_id"]}
     try:
         check_task(study["id"])
     except (Blocked, ValueError, OSError) as exc:
         return dict(info, status="TEST_STALE", reason=str(exc))
+    result = attempts[-1]["result"]
+    info.update(status="TEST_EXECUTED", sha256=task["validated_outputs"]["sha256"])
     measure = case.reasoning["observables"][study["observable"]]["measurement"]
     if (study["route"] != "geometry_review" or result["kind"] != "geometry_review" or measure is None
             or result["data"]["disposition"] != "recommended_for_review"):
@@ -280,24 +297,42 @@ def review_attempt(study, task, case, check_task):
     return dict(info, observation=obs)
 
 
+def pending_test(study, binding, phase, attempts, retired):
+    flags = {"failed": "TEST_FAILED", "cancelled": "TEST_CANCELLED", "superseded": "TEST_SUPERSEDED",
+             "running": "TEST_RUNNING"}
+    status = flags.get(phase, "TEST_PROPOSED")
+    if status == "TEST_RUNNING" and attempts and attempts[-1]["cancel_requested_at"] is not None:
+        return {"status": "TEST_CANCELLATION_REQUESTED", "phase": phase,
+                "execution_id": attempts[-1]["execution_id"]}
+    if status == "TEST_PROPOSED" and targets_retired(binding["hypotheses"], retired):
+        status = "TEST_SUPERSEDED"
+    method = ROUTES[study["route"]]
+    if status == "TEST_PROPOSED" and method is not None and director_plan.METHODS[method][1]:
+        status = "TEST_AWAITING_APPROVAL"
+    return {"status": status, "phase": phase}
+
+
 def assess_hypothesis(definition, catalog, observations, previous, affected, successor):
-    support, contrary, missing, decisive = {}, {}, [], []
+    support, contrary, mismatches, missing, decisive = {}, {}, {}, [], []
     conflicting = []
     for name, expected in sorted(definition["predictions"].items()):
         refs = observations[name]
         positive = [item for item in refs if item["value"] == expected]
         negative = [item for item in refs if item["value"] not in (expected, "unknown")]
-        support[name], contrary[name] = positive, negative
+        support[name] = positive
         if (not positive and not negative) or (positive and negative):
             missing.append(name)
         if catalog[name]["scope"] != definition["scope"]:
+            if negative:
+                mismatches[name] = negative
             continue
+        contrary[name] = negative
         if positive and negative:
             conflicting.append(name)
         if name in definition["falsification_conditions"] and not positive:
             decisive.extend(item for item in negative if item["authority"] != "admitted_case")
-    in_scope = [name for name in support if catalog[name]["scope"] == definition["scope"]]
-    status = hypothesis_status(any(support[name] for name in in_scope), any(contrary[name] for name in in_scope))
+    has_counterevidence = any(contrary.values())
+    status = hypothesis_status(any(support[name] for name in contrary), has_counterevidence)
     if conflicting:
         status = "contested"
     elif decisive:
@@ -305,10 +340,11 @@ def assess_hypothesis(definition, catalog, observations, previous, affected, suc
     if successor:
         status = "superseded"
     critique_status = ("HYPOTHESIS_FALSIFIED" if status == "falsified" else
-                       "COUNTEREVIDENCE_FOUND" if any(contrary.values()) else
+                       "COUNTEREVIDENCE_FOUND" if has_counterevidence else
                        "INSUFFICIENT_EVIDENCE" if missing else "NO_COUNTEREVIDENCE_FOUND")
     result = dict(definition, status=status, supporting_evidence=support, contradicting_evidence=contrary,
-                  missing_evidence=missing, falsifying_evidence=decisive, affected_tasks=affected,
+                  out_of_scope_mismatches=mismatches, missing_evidence=missing,
+                  falsifying_evidence=decisive, affected_tasks=affected,
                   superseded_by=successor, critique=critique_status)
     last = previous.get("version", 0)
     changed = result != {k: v for k, v in previous.items() if k != "version"}
@@ -335,15 +371,19 @@ def compare_study(study, hypotheses, tests, state, case, stale, successor, inval
         blockers.append("AWAITING_APPROVAL")
     if method is None:
         blockers.append("external_evidence_required")
-    ready = available and not production and method is not None and study["id"] not in state["tasks"]
+    test = tests[study["id"]]
+    unexecuted = test["status"] in ("TEST_PROPOSED", "TEST_AWAITING_APPROVAL") and not (
+        state["tasks"].get(study["id"], {}).get("attempts"))
+    proposal_available = available and unexecuted
+    ready = proposal_available and not production and method is not None and study["id"] not in state["tasks"]
     return dict(study, predictions=predictions, relevant_hypotheses=targets, discriminating_pairs=pairs,
                 claim_being_tested=case.reasoning["observables"][name]["description"],
                 alternatives={target: [other for other in targets if other != target] for target in targets},
                 falsification_criteria={target: ("unmet" if predictions[target] == "met" else "met")
                     for target in targets if name in hypotheses[target]["falsification_conditions"]},
                 source_references={ref: state["evidence"][ref] for ref in study["evidence"]},
-                information_gain="qualitative_only", ready=ready, blockers=blockers,
-                stale_sources=issues, incomplete_dependencies=dependencies, test=tests[study["id"]],
+                information_gain="qualitative_only", ready=ready, proposal_available=proposal_available,
+                blockers=blockers, stale_sources=issues, incomplete_dependencies=dependencies, test=test,
                 superseded_by=successor, production=production)
 
 
@@ -355,20 +395,20 @@ def rank(study):
 def select_next(ranking, hypotheses, tests, stale):
     selected = next((item for item in ranking if item["ready"]), None)
     live = [item for item in hypotheses.values() if item["status"] not in ("superseded", "falsified")]
-    distinguishable = any(row["discriminating_pairs"] and not row["superseded_by"] for row in ranking)
+    available = [row for row in ranking if row["proposal_available"]]
+    distinguishable = any(row["discriminating_pairs"] for row in available)
     if len(live) == 1 and sufficient(live[0]):
         selected = None
         action, reason = "review_supported_explanation", "Current evidence supports each necessary prediction within scope."
     elif selected:
         action = "run_investigation"
         reason = "Ranked ready tests by opposite-prediction pairs, hypotheses covered, ordinal cost and resource units."
-    elif any(test["status"] == "TEST_STALE" for test in tests.values()) or stale:
+    elif stale or needs_current_result(ranking, live):
         action, reason = "request_current_evidence", "An admitted observation or validated handoff is no longer current."
-    elif any(row["test"]["status"] == "TEST_RUNNING" or (
-            not row["production"] and row["test"].get("phase") in ("proposed", "ready")
-            and not (row["blockers"] or row["stale_sources"] or row["incomplete_dependencies"])) for row in ranking):
-        action, reason = "await_investigation", "A materialized local investigation is ready or running."
-    elif any(test["status"] in ("TEST_FAILED", "TEST_CANCELLED") for test in tests.values()):
+    elif any(awaiting_local_test(row) for row in ranking):
+        action, reason = "await_investigation", "A local investigation is queued, running, or awaiting cancellation."
+    elif any(row["relevant_hypotheses"] and not row["superseded_by"]
+             and row["test"]["status"] in ("TEST_FAILED", "TEST_CANCELLED") for row in ranking):
         action, reason = "review_failed_investigation", "Review a failed test or request a replacement; it supplies no counterevidence."
     elif not live:
         action, reason = "revise_hypotheses", "No active explanation remains in the current question."
@@ -376,12 +416,10 @@ def select_next(ranking, hypotheses, tests, stale):
         action, reason = "request_information", "The declared tests do not separate the remaining predictions."
     else:
         action, reason = "request_information", "Current evidence does not settle the question."
-    needed = [row["id"] for row in ranking if row["relevant_hypotheses"] and
-              not row["superseded_by"] and row["id"] not in {item["task"] for item in tests.values() if "task" in item}]
-    followup = next((row["id"] for row in ranking if row["id"] in needed and ROUTES[row["route"]] is None), None)
+    followup = next((row["id"] for row in available if ROUTES[row["route"]] is None), None)
     return {"action": action, "investigation": selected["id"] if selected else None,
             "recommended_followup": followup if action == "request_information" else None,
-            "other_investigations": needed, "reason": reason,
+            "other_investigations": [row["id"] for row in available], "reason": reason,
             "distinguishable_by_proposals": distinguishable,
             "hypothesis_versions": {h["id"]: h["version"] for h in live},
             "uncertainty": {h["id"]: h["uncertainty"] for h in live},
@@ -390,6 +428,23 @@ def select_next(ranking, hypotheses, tests, stale):
                 "contradicts": sorted({item["source"] for refs in h["contradicting_evidence"].values() for item in refs})}
                 for h in live},
             "completed_tasks": {name: t["sha256"] for name, t in tests.items() if t["status"] == "TEST_EXECUTED"}}
+
+
+def needs_current_result(ranking, hypotheses):
+    relevant = {name for item in hypotheses for name in item["predictions"]}
+    measured = {row["observable"] for row in ranking if "observation" in row["test"]}
+    missing = relevant - measured
+    return any(row["test"]["status"] == "TEST_STALE" and not row["superseded_by"]
+               and row["observable"] in missing for row in ranking)
+
+
+def awaiting_local_test(row):
+    test = row["test"]
+    if test["status"] in ("TEST_RUNNING", "TEST_CANCELLATION_REQUESTED"):
+        return True
+    return (test["status"] == "TEST_PROPOSED" and test.get("phase") in ("proposed", "ready")
+            and bool(row["relevant_hypotheses"]) and not row["superseded_by"] and not (
+                row["blockers"] or row["stale_sources"] or row["incomplete_dependencies"]))
 
 
 def sufficient(hypothesis):
@@ -419,13 +474,14 @@ def snapshot(state, case, verify_ref, check_task):
                 "decision": {"action": "propose_hypotheses"}}
     observations, stale = registered_observations(state, case, verify_ref)
     definitions, studies = saved["hypotheses"], saved["investigations"]
-    tests = {name: review_attempt(study, state["tasks"].get(name), case, check_task)
+    successors = {h["replaces"]: name for name, h in definitions.items() if h["replaces"]}
+    retired = set(successors)
+    tests = {name: review_attempt(study, state["tasks"].get(name), case, check_task, retired)
              for name, study in sorted(studies.items())}
     for name, test in tests.items():
         if "observation" in test:
             observations[studies[name]["observable"]].append(test["observation"])
     prior = saved.get("current", {}).get("hypotheses", {})
-    successors = {h["replaces"]: name for name, h in definitions.items() if h["replaces"]}
     hypotheses = {name: assess_hypothesis(definition, case.reasoning["observables"], observations, prior.get(name, {}),
                     sorted(study["id"] for study in studies.values()
                            if name in study["targets"] and study["id"] in state["tasks"]), successors.get(name))

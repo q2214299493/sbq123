@@ -84,6 +84,14 @@ def geometry_hypotheses():
     return [hypothesis("high", "contact", "geometry", "met"), hypothesis("low", "contact", "geometry", "unmet")]
 
 
+def ranked(view, name):
+    return next(row for row in view["ranking"] if row["id"] == name)
+
+
+def investigate(db, name):
+    return send(db, {"type": "investigate", "id": name})["created"]
+
+
 def test_competition_conflict_scope_and_history(tmp_path):
     db = setup(tmp_path)
     rows = [hypothesis("one", "path", "mechanism", "met"),
@@ -282,3 +290,248 @@ def test_cycle_and_generic_task_spoof_are_rejected(tmp_path):
     with pytest.raises(Blocked, match="Registered investigations"):
         send(db, {"type": "task_plan", "reason": "fake", "tasks": [{"id": "first-check"}]})
     assert not session.inspect(db)["tasks"]
+
+
+@pytest.mark.parametrize("scope", ["geometry", "mechanism"])
+def test_completed_observation_survives_hypothesis_supersession(tmp_path, scope):
+    db = setup(tmp_path, admits_path=False)
+    h1 = hypothesis("H1", "contact" if scope == "geometry" else "path", scope, "met")
+    h2 = hypothesis("H2", "contact" if scope == "geometry" else "path", scope, "unmet")
+    h1["predictions"]["contact"], h2["predictions"]["contact"] = "met", "unmet"
+    propose(db, [h1, h2], [
+        study("original", ["H1", "H2"]),
+        study("unrelated", ["H2"]),
+        study("literature", ["H2"], topic=h2["falsification_conditions"][0], method="literature_retrieval"),
+    ])
+    assert investigate(db, "original") == ["original"]
+    assert investigate(db, "unrelated") == ["unrelated"]
+    execution_engine.run(db, 20)
+    saved = session_store.inspect(db)
+    old_view = reasoning(db)
+    old_test = ranked(old_view, "original")["test"]
+    other_test = ranked(old_view, "unrelated")["test"]
+    recorded_checks = [row for row in saved["checkpoints"] if row["action"] == "hypothesis_reassessment"]
+    versions = saved["tasks"]["original"]["director"]["investigation"]["hypotheses"]
+
+    h1_v2 = dict(h1, id="H1_v2", replaces="H1")
+    propose(db, [h1_v2])
+    revised = reasoning(db)
+    assert ranked(revised, "original")["test"] == old_test, ranked(revised, "original")["test"]
+    assert ranked(revised, "unrelated")["test"] == other_test
+    assert revised["hypotheses"]["H1"]["status"] == "superseded"
+    assert revised["hypotheses"]["H2"] == old_view["hypotheses"]["H2"]
+    relation = "out_of_scope_mismatches" if scope == "mechanism" else "contradicting_evidence"
+    assert old_test["observation"] in revised["hypotheses"]["H1_v2"][relation]["contact"]
+    current = session_store.inspect(db)
+    assert current["tasks"]["original"] == saved["tasks"]["original"]
+    current_checks = [row for row in current["checkpoints"] if row["action"] == "hypothesis_reassessment"]
+    assert current_checks[:len(recorded_checks)] == recorded_checks
+    assert current["tasks"]["original"]["director"]["investigation"]["hypotheses"] == versions
+    if scope == "mechanism":
+        assert revised["decision"]["recommended_followup"] == "literature"
+
+    propose(db, [], [study("fresh", ["H1_v2", "H2"], depends_on=["original"])])
+    assert investigate(db, "fresh") == ["fresh"]
+    execution_engine.run(db, 20)
+    final = reasoning(db)
+    assert ranked(final, "fresh")["test"]["status"] == "TEST_EXECUTED"
+    assert ranked(final, "original")["test"] == old_test
+    assert ranked(final, "unrelated")["test"] == other_test
+    if scope == "mechanism":
+        assert final["decision"]["action"] == "request_information"
+        assert final["decision"]["recommended_followup"] == "literature"
+    else:
+        assert final["decision"]["action"] == "review_supported_explanation"
+
+    seed = tmp_path / "seed.xyz"
+    original_bytes = seed.read_bytes()
+    seed.write_bytes(b"tampered geometry")
+    stale = reasoning(db)
+    assert ranked(stale, "original")["test"]["status"] == "TEST_STALE"
+    assert ranked(stale, "fresh")["test"]["status"] == "TEST_STALE"
+    assert stale["observations"]["contact"] == []
+    assert stale["decision"]["action"] == "request_current_evidence"
+    seed.write_bytes(original_bytes)
+    op(db, "resume", {})
+    assert ranked(reasoning(db), "original")["test"] == old_test
+
+
+def test_critique_uses_only_hypothesis_scope(tmp_path):
+    db = setup(tmp_path)
+    mechanism = hypothesis("mechanism", "path", "mechanism", "met")
+    mechanism["predictions"]["contact"] = "met"
+    geometry = hypothesis("geometry", "contact", "geometry", "unmet")
+    geometry["predictions"]["path"] = "unmet"
+    propose(db, [mechanism, geometry], [study("scope-review", ["mechanism", "geometry"])])
+    investigate(db, "scope-review")
+    execution_engine.run(db, 20)
+    view = reasoning(db)
+    for target, topic, source in (("mechanism", "contact", "scope-review"), ("geometry", "path", "initial")):
+        row = view["hypotheses"][target]
+        assert row["status"] == "supported"
+        assert row["critique"] == "NO_COUNTEREVIDENCE_FOUND", row["critique"]
+        assert not row["falsifying_evidence"] and not any(row["contradicting_evidence"].values())
+        assert row["out_of_scope_mismatches"][topic][0]["source"] == source
+    assert all(not refs["contradicts"] for refs in view["decision"]["evidence_references"].values())
+    send(db, session.read_request("later"))
+    row = reasoning(db)["hypotheses"]["mechanism"]
+    assert row["status"] == "contested" and row["critique"] == "COUNTEREVIDENCE_FOUND"
+    assert row["contradicting_evidence"]["path"][0]["source"] == "later"
+
+
+def test_executed_nonmeasuring_study_exhausts_discriminating_proposals(tmp_path):
+    db = setup(tmp_path, admits_path=False)
+    propose(db, [hypothesis("H1", "path", "mechanism", "met"), hypothesis("H2", "path", "mechanism", "unmet")],
+            [study("review", ["H1", "H2"], topic="path", method="evidence_review")])
+    initial = reasoning(db)
+    assert initial["decision"]["distinguishable_by_proposals"]
+    assert initial["decision"]["other_investigations"] == ["review"]
+    investigate(db, "review")
+    execution_engine.run(db, 20)
+    final = reasoning(db)
+    test = ranked(final, "review")["test"]
+    assert test["status"] == "TEST_EXECUTED" and "observation" not in test
+    assert all(row["status"] == "unresolved" for row in final["hypotheses"].values())
+    assert not final["decision"]["distinguishable_by_proposals"], final["decision"]
+    assert final["decision"]["other_investigations"] == []
+    assert final["decision"]["reason"] == "The declared tests do not separate the remaining predictions."
+
+
+def test_queued_cancellation_persists_reassessment_and_allows_replacement(tmp_path):
+    db = setup(tmp_path)
+    targets = ["high", "low"]
+    propose(db, geometry_hypotheses(), [study("queued", targets)])
+    investigate(db, "queued")
+    before = reasoning(db)
+    response = cli(db, "cancel", "--task", "queued")
+    assert response.returncode == 0, response.stdout + response.stderr
+    after = reasoning(db)
+    assert ranked(after, "queued")["test"]["status"] == "TEST_CANCELLED"
+    assert after["current_is_recorded"], (before["recorded_version"], after["recorded_version"], after["decision"])
+    assert after["recorded_version"] == before["recorded_version"] + 1
+    assert not after["decision"]["distinguishable_by_proposals"]
+    durable = session_store.inspect(db)
+    assert [entry["action"] for entry in durable["checkpoints"][-2:]] == ["cancel-local", "hypothesis_reassessment"]
+    assert cli(db, "cancel", "--task", "queued").returncode == 0
+    assert cli(db, "cancel", "--task", "unknown").returncode != 0
+    assert session_store.inspect(db) == durable
+
+    propose(db, [], [study("replacement", targets, replaces="queued")])
+    assert investigate(db, "replacement") == ["replacement"]
+    execution_engine.run(db, 20)
+    final = reasoning(db)
+    assert ranked(final, "queued")["test"]["status"] == "TEST_SUPERSEDED"
+    assert ranked(final, "replacement")["test"]["status"] == "TEST_EXECUTED"
+    assert final["decision"]["action"] == "review_supported_explanation"
+
+
+def test_retired_targets_block_unstarted_work_but_keep_mixed_study(tmp_path):
+    db = setup(tmp_path)
+    propose(db, geometry_hypotheses(), [study("obsolete", ["high"]), study("mixed", ["high", "low"])])
+    investigate(db, "obsolete")
+    investigate(db, "mixed")
+    propose(db, [hypothesis("high-v2", "contact", "geometry", "met", replaces="high")])
+    state = session.inspect(db)
+    assert state["tasks"]["obsolete"]["phase"] == "proposed"
+    assert ranked(state["reasoning"], "obsolete")["test"]["status"] == "TEST_SUPERSEDED"
+    assert state["director_plan"]["parallel_now"] == ["mixed"]
+    _, result = execution_engine.run(db, 20)
+    assert [row["task"] for row in result["attempts"]] == ["mixed"]
+    assert not result["dispatch_rejections"]
+    assert ranked(reasoning(db), "mixed")["test"]["status"] == "TEST_EXECUTED"
+
+
+def test_running_study_can_finish_after_all_targets_retire(tmp_path):
+    db = setup(tmp_path)
+    propose(db, geometry_hypotheses(), [study("claimed", ["high"])])
+    investigate(db, "claimed")
+    _, (claims, failures) = session_store.update(db, lambda state: execution_engine.claim(state, 25, 1, set()))
+    assert not failures and len(claims) == 1
+    packet, deadline = claims[0]
+    original_targets = packet["investigation"]["hypotheses"]
+    propose(db, [hypothesis("high-v2", "contact", "geometry", "met", replaces="high")])
+    outcome = execution_engine.finish_worker(db, packet, deadline)
+    state = session.inspect(db)
+    assert outcome["phase"] == "completed"
+    assert state["tasks"]["claimed"]["director"]["investigation"]["hypotheses"] == original_targets
+    assert state["reasoning"]["hypotheses"]["high-v2"]["status"] == "falsified"
+    assert ranked(state["reasoning"], "claimed")["test"]["status"] == "TEST_EXECUTED"
+
+
+def test_corrupted_handoff_remains_stale_but_new_measurement_allows_progress(tmp_path):
+    db = setup(tmp_path, admits_path=False)
+    targets = ["H1", "H2"]
+    hypotheses = [dict(hypothesis(name, "path", "mechanism", value), predictions={"path": value, "contact": value})
+                  for name, value in zip(targets, ("met", "unmet"), strict=True)]
+    propose(db, hypotheses, [
+        study("original", targets), study("literature", targets, topic="path", method="literature_retrieval"),
+    ])
+    investigate(db, "original")
+    execution_engine.run(db, 20)
+    saved = reasoning(db)
+    assert saved["decision"]["recommended_followup"] == "literature"
+    session_store.update(db, lambda state: state["tasks"]["original"].pop("validated_outputs"))
+    damaged = reasoning(db)
+    assert ranked(damaged, "original")["test"]["status"] == "TEST_STALE"
+    assert damaged["decision"]["action"] == "request_current_evidence"
+    assert not damaged["observations"]["contact"]
+    propose(db, [], [study("fresh", targets)])
+    assert investigate(db, "fresh") == ["fresh"]
+    execution_engine.run(db, 20)
+    final = reasoning(db)
+    assert ranked(final, "original")["test"]["status"] == "TEST_STALE"
+    assert ranked(final, "fresh")["test"]["status"] == "TEST_EXECUTED"
+    assert final["decision"]["recommended_followup"] == "literature"
+    assert [ref["source"] for ref in final["observations"]["contact"]] == ["fresh"]
+
+
+def test_blocked_discriminating_studies_do_not_count_as_available(tmp_path):
+    db = setup(tmp_path, admits_path=False)
+    targets = ["H1", "H2"]
+    propose(db, [hypothesis("H1", "path", "mechanism", "met"), hypothesis("H2", "path", "mechanism", "unmet")], [
+        dict(study("blocked", targets, topic="path", method="literature_retrieval"), requires=["contact"]),
+    ])
+    view = reasoning(db)
+    assert ranked(view, "blocked")["discriminating_pairs"] == [targets]
+    assert not ranked(view, "blocked")["proposal_available"]
+    assert not view["decision"]["distinguishable_by_proposals"]
+    assert view["decision"]["recommended_followup"] is None
+
+
+def test_running_cancellation_reassessment_survives_expired_lease(tmp_path):
+    db = setup(tmp_path)
+    targets = ["high", "low"]
+    propose(db, geometry_hypotheses(), [study("running", targets)])
+    investigate(db, "running")
+    _, (claims, failures) = session_store.update(db, lambda state: execution_engine.claim(state, -4, 1, set()))
+    assert len(claims) == 1 and not failures
+    execution_id = claims[0][0]["binding"]["execution_id"]
+    response = cli(db, "cancel", "--task", "running")
+    assert response.returncode == 0, response.stdout + response.stderr
+    requested = reasoning(db)
+    pending = ranked(requested, "running")["test"]
+    assert pending["status"] == "TEST_CANCELLATION_REQUESTED" and pending["execution_id"] == execution_id
+    assert requested["current_is_recorded"]
+    persisted = session_store.inspect(db)
+    assert cli(db, "cancel", "--task", "running").returncode == 0
+    assert session_store.inspect(db) == persisted
+    resumed = cli(db, "resume")
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    receipt, = json.loads(resumed.stdout)["result"]["recovered_attempts"]
+    assert receipt["phase"] == "cancelled" and receipt["execution_id"] == execution_id
+    final = reasoning(db)
+    assert final["current_is_recorded"] and final["recorded_version"] == requested["recorded_version"] + 1
+    assert ranked(final, "running")["test"]["status"] == "TEST_CANCELLED"
+    assert not final["observations"]["contact"]
+
+
+def test_cancellation_records_unavailable_case_without_using_old_evidence(tmp_path):
+    db = setup(tmp_path)
+    propose(db, geometry_hypotheses(), [study("queued", ["high", "low"])])
+    investigate(db, "queued")
+    (tmp_path / "case.json").write_text("{}")
+    assert cli(db, "cancel", "--task", "queued").returncode == 0
+    view = reasoning(db)
+    assert view["current_is_recorded"] and view["state"] == "evidence_unavailable"
+    assert view["decision"]["action"] == "request_current_evidence"
+    assert session.inspect(db)["tasks"]["queued"]["phase"] == "cancelled"

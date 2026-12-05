@@ -23,7 +23,8 @@ next decision. Existing session checkpoints retain prior question snapshots.
 `recorded_version` identifies the last persisted reassessment. If read-only
 inspection detects a change, `current_is_recorded` reports whether a checkpoint
 already contains it. `session resume` rechecks sources and records updated
-evidence. For a separate source file that changed incompatibly, the old
+evidence. A state-changing `session cancel` records the updated question in
+the cancellation transaction. For a separate source file that changed incompatibly, the old
 checkpoint remains available for audit.
 
 For a test, the rank first considers local availability and then compares the
@@ -31,14 +32,18 @@ number of live hypothesis pairs predicting opposite outcomes, the number of
 hypotheses covered, the declared ordinal cost and resource units. The rank
 does not calculate entropy or assign numerical probabilities. A named
 production investigation can create an approval-pending intention. A
-literature or experimental suggestion remains a recommendation.
+literature or experimental suggestion remains a recommendation. The decision
+counts discriminating pairs only from available, unexecuted proposals.
+Approval and acquisition stay explicit conditions for external routes.
 
 Send `{"type":"investigate","id":null}` to materialize the highest-ranked local
 test or give an admitted study ID. The host compiles the existing Director
 task contract, binds the question and prediction versions, creates prerequisite
 edges and records the resulting task. The existing `session run` route schedules
-it. Superseded hypothesis definitions and changed upstream results prevent
-the old task from authorizing a new conclusion.
+it. A queued test with all targets superseded is no longer eligible to start.
+Running work retains its bindings. A completed test keeps its original target
+versions and can supply a validated observation to a later hypothesis on the
+same observable. The input, dependency and artifact checks still apply.
 
 The Critic distinguishes a proposed or executed test from an observation
 sufficient to evaluate a hypothesis. A geometry review can provide limited
@@ -46,8 +51,10 @@ numeric observations only when the output is current, validated, bound to
 the test and matches the pinned configuration. Falsification requires a
 necessary in-scope contradiction from a verified geometry or an independently
 pinned owner record, with opposing evidence preserved. Geometric evidence
-remains contextual for chemistry. Failed or cancelled tasks supply no
-counterevidence. Prior conclusions are reassessed when checked sources change.
+remains contextual for chemistry. Observed mismatches outside the declared
+scope retain provenance in `out_of_scope_mismatches`. Failed or cancelled
+attempts leave the hypothesis evidence unchanged. Prior conclusions are
+reassessed when checked sources change.
 
 The installed B2 replay is `tools/v32/phase1_w3_b2.py`. It compares four
 chemical hypotheses plus two narrowly defined properties of a frozen seed.

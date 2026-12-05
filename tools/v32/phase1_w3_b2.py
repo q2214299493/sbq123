@@ -156,7 +156,7 @@ def studies():
     ]
 
 
-def replay(source, root):
+def replay(source, root, *, remediation=False):
     root.mkdir(parents=True, exist_ok=False)
     case, order = compile_case(source, root)
     transcript = []
@@ -212,14 +212,98 @@ def replay(source, root):
                        results=results, production=pending, version=current["recorded_version"])
         write(root, "b2-summary.json", summary)
         write(root, "final-inspect.json", final)
+        if remediation:
+            summary["remediation"] = check_remediation(root, cli, step, final)
+            write(root, "remediation-summary.json", summary["remediation"])
         print(json.dumps(summary, indent=2))
     finally:
         write(root, "transcript.json", transcript)
+
+
+def evidence_tests(snapshot):
+    return {row["id"]: row["test"] for row in snapshot["reasoning"]["ranking"]}
+
+
+def all_production_pending(state, before):
+    expected = before["director_plan"]["authorization_pending"]
+    assert len(expected) == 7 and state["director_plan"]["authorization_pending"] == expected
+    assert all("attempts" not in state["tasks"][name] for name in expected)
+    return expected
+
+
+def check_remediation(root, cli, step, before):
+    current = before["reasoning"]
+    h4 = current["hypotheses"]["H4"]
+    assert h4["critique"] == "INSUFFICIENT_EVIDENCE"
+    assert h4["out_of_scope_mismatches"]["sample-characterized"][0]["source"] == "support"
+    old_tests = evidence_tests(before)
+    original = old_tests["ru-ch4-geometry"]
+    retained = {name: old_tests[name] for name in ("ru-ch4-geometry", "ru-co2-geometry", "vacancy-geometry")}
+    proof = before["tasks"]["ru-ch4-geometry"]["director"]["investigation"]
+    original_h1 = next(item for item in hypotheses() if item["id"] == "H1")
+    h1 = dict(original_h1, id="H1_v2", replaces="H1",
+              description="Ru primarily promotes initial CH4 C-H activation under explicitly matched H coverage")
+    prior_literature = next(item for item in studies() if item["id"] == "literature-priors")
+    literature = dict(prior_literature, id="literature-priors-v2", targets=["H1_v2", "H2"], replaces="literature-priors")
+    step("revise-H1", dict(type="hypothesis_review", reason="Clarify matched H-coverage requirement",
+                           hypotheses=[h1], investigations=[literature]))
+    revised = cli("inspect")
+    current = revised["reasoning"]
+    assert current["hypotheses"]["H1"]["status"] == "superseded"
+    assert current["hypotheses"]["H2"]["status"] == "unresolved"
+    assert original["observation"] in current["hypotheses"]["H2"]["supporting_evidence"]["ru-ch4-contact"]
+    assert original["observation"] in current["hypotheses"]["H1_v2"]["supporting_evidence"]["ru-ch4-contact"]
+    assert revised["tasks"]["ru-ch4-geometry"]["director"]["investigation"] == proof
+    assert all(evidence_tests(revised)[name] == old for name, old in retained.items())
+    assert current["decision"]["recommended_followup"] == "literature-priors-v2"
+
+    followup = study("ru-ch4-reassessment", "ru-ch4-contact", ["H1_v2", "H2"], "geometry_review",
+                     "Read the same frozen contact under the revised H1 comparison",
+                     evidence_ids=["ru_ch4"], dependencies=["ru-ch4-geometry"], source_id="ru_ch4", cost="low")
+    step("follow-up-plan", dict(type="hypothesis_review", reason="Bind a test to the revised prediction identities",
+                                hypotheses=[], investigations=[followup]))
+    step("select-follow-up", {"type": "investigate", "id": followup["id"]})
+    cli("run", "--timeout-seconds", "30")
+    after = cli("inspect")
+    after_tests = evidence_tests(after)
+    fresh = after_tests["ru-ch4-reassessment"]
+    assert fresh["status"] == "TEST_EXECUTED" and fresh["observation"]["measurement"] == original["observation"]["measurement"]
+    assert all(after_tests[name] == old for name, old in retained.items())
+    assert after["reasoning"]["decision"]["action"] == "request_information"
+    assert after["reasoning"]["decision"]["recommended_followup"] == "literature-priors-v2"
+    pending = all_production_pending(after, before)
+    write(root, "post-revision-inspect.json", after)
+
+    # Change only the disposable replay copy and put the original bytes back even on failure.
+    seed = root / "ru4-contact-ch4.vasp"
+    data = seed.read_bytes()
+    try:
+        seed.write_bytes(data + b"\n")
+        tampered = cli("inspect")
+        observed = evidence_tests(tampered)
+        assert observed["ru-ch4-geometry"]["status"] == observed["ru-ch4-reassessment"]["status"] == "TEST_STALE"
+        assert observed["ru-co2-geometry"] == retained["ru-co2-geometry"]
+        assert observed["vacancy-geometry"] == retained["vacancy-geometry"]
+        assert tampered["reasoning"]["observations"]["ru-ch4-contact"] == []
+        assert tampered["reasoning"]["decision"]["action"] == "request_current_evidence"
+        assert tampered["reasoning"]["decision"]["recommended_followup"] is None
+        all_production_pending(tampered, before)
+    finally:
+        seed.write_bytes(data)
+    restored = cli("inspect")
+    assert restored["reasoning"]["current_is_recorded"]
+    assert restored["reasoning"] == after["reasoning"]
+    return {"retained_tests": retained, "original_hypothesis_binding": proof, "fresh": fresh,
+            "after_replacement": after["reasoning"]["decision"], "production": pending,
+            "tampered_statuses": {name: row["status"] for name, row in observed.items()},
+            "tampered_decision": tampered["reasoning"]["decision"],
+            "restored_source_sha256": W2["digest"](seed.read_bytes())}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("frozen_science", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--remediation", action="store_true", help="Exercise hypothesis revision and stale-source recovery")
     args = parser.parse_args()
-    replay(args.frozen_science.resolve(strict=True), args.output.resolve())
+    replay(args.frozen_science.resolve(strict=True), args.output.resolve(), remediation=args.remediation)

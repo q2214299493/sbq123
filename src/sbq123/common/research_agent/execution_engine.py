@@ -10,7 +10,7 @@ import time
 from uuid import uuid4
 
 from sbq123.common.artifacts.artifact_io import canonical_json, sha256_json
-from . import director_plan, session, session_store, session_tasks, specialist_execution as specialist
+from . import director_plan, reasoning, session, session_store, session_tasks, specialist_execution as specialist
 from .contracts import Blocked, decode, identifier
 
 AUTHORITY = "director_specialist"
@@ -88,6 +88,9 @@ def build_context(state, case, key, execution_id):
         raise specialist.SpecialistFailure("authorization_rejection", "Production requires the owning module's gate")
     if method not in specialist.CAPABILITIES or task["director"]["role"] != role:
         raise specialist.SpecialistFailure("invalid_input", "Specialist capability does not match the Director task")
+    investigation = task["director"].get("investigation")
+    if investigation and reasoning.targets_retired(investigation["hypotheses"], reasoning.retired_hypotheses(state)):
+        raise Blocked("All targeted hypotheses were superseded")
     session.verify_director_prerequisites(state, case, key)
     stamp = input_stamp(state, key)
     inputs = task["director"].get("inputs", {})
@@ -114,8 +117,8 @@ def build_context(state, case, key, execution_id):
                   conditions=task["identity"]["conditions"], inputs=inputs, outputs=task["director"]["outputs"],
                   evidence=stamp["evidence"], source=source, source_hashes=source_hashes,
                   observations=summary, dependencies=dependencies)
-    if "investigation" in task["director"]:
-        packet["investigation"] = task["director"]["investigation"]
+    if investigation:
+        packet["investigation"] = investigation
     fingerprint = sha256_json(packet)
     packet["binding"] = dict(session_id=state["session_id"], task_id=key, execution_id=execution_id,
                              input_fingerprint=fingerprint)
@@ -385,6 +388,14 @@ def run(path, seconds, expected=None):
                    "schedule": director_plan.schedule(rows, state["director_budget"])}
 
 
+def record_cancellation(state, task, before, outcome, reason):
+    session.revision(state, before, reason, {})
+    state["checkpoints"].append({"action": "cancel-local", "task": outcome["task"], "result": outcome,
+                                 "plan_version": state["plan_version"]})
+    if "investigation" in task["director"]:
+        session.research_snapshot(state, record=True, reason=reason)
+
+
 def cancel(state, key):
     if not state.get("director_budget"):
         raise Blocked("Cancellation here is for local Director work")
@@ -397,9 +408,7 @@ def cancel(state, key):
         outcome = {"task": key, "execution_id": attempt["execution_id"], "status": "cancellation_requested"}
         if attempt["cancel_requested_at"] is None:
             attempt["cancel_requested_at"] = timestamp()
-            session.revision(state, before, "Request local Specialist cancellation", {})
-            state["checkpoints"].append({"action": "cancel-local", "task": key, "result": outcome,
-                                         "plan_version": state["plan_version"]})
+            record_cancellation(state, task, before, outcome, "Request local Specialist cancellation")
         return outcome
     if task["phase"] == "cancelled":
         return {"task": key, "status": "cancelled"}
@@ -408,8 +417,6 @@ def cancel(state, key):
     if director_plan.METHODS[task["identity"]["method"]][1]:
         raise Blocked("Production intentions remain under the owning approval workflow")
     session_tasks.transition(state["tasks"], key, "cancelled", None)
-    session.revision(state, before, "Cancel pending local Director task", {})
     outcome = {"task": key, "status": "cancelled"}
-    state["checkpoints"].append({"action": "cancel-local", "task": key, "result": outcome,
-                                 "plan_version": state["plan_version"]})
+    record_cancellation(state, task, before, outcome, "Cancel pending local Director task")
     return outcome

@@ -107,6 +107,7 @@ def rows(state, output_issues=None):
         result[key] = row
     if state.get("director_budget"):
         director_plan.annotate(state, result)
+        reasoning.annotate_retired_tasks(state, result)
     return result
 
 
@@ -480,7 +481,7 @@ def research_snapshot(state, case=None, *, record=False, reason="Reassess curren
         case = case if case is not None else checked_case(state)
         view = reasoning.snapshot(state, case, lambda ref: verify_ref(state, case, ref), check_task)
     except (Blocked, OSError, ValueError) as exc:
-        return {"question_id": state["research_question"], "state": "evidence_unavailable",
+        view = {"question_id": state["research_question"], "state": "evidence_unavailable",
                 "decision": {"action": "request_current_evidence", "reason": str(exc)}}
     previous = saved.get("current")
     number = saved.get("version", 0)
