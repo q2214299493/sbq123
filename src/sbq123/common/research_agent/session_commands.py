@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from sbq123.common.artifacts.artifact_io import sha256_json
-from . import planning, session, session_store
+from . import director_plan, planning, session, session_store
 from .contracts import Blocked, decode, fields, identifier, string
 from .model_adapter import configuration, live_session, live_turn, prompt
 from .planning_contract import ids
@@ -74,6 +74,8 @@ def dispatch(state, command):
         session.extend_case(state, case, args["path"])
         result = state["case"]
     elif op == "message":
+        if state.get("director_budget"):
+            return session.director_message(state, case, args)
         return session.accept_message(state, case, session.hydrate(state, case), args, reason)
     else:
         keys = args.get("evidence", [])
@@ -84,7 +86,7 @@ def dispatch(state, command):
                 raise Blocked("Task source requires reconciliation; restore the evidence and resume")
         session.validate_refs(state, case, ids(keys, state["evidence"]))
         trigger.update({k: state["evidence"][k] for k in keys})
-        result = session.task_command(state, op, args, case)
+        result = session.task_command(state, op, args, case, reason)
         if op in ("reconcile", "transition") and state["tasks"][result]["execution"]:
             trigger["execution_observation"] = state["tasks"][result]["execution"]["sha256"]
     session.revision(state, before, reason, trigger, details)
@@ -108,16 +110,11 @@ def model_step(path, config, seconds, expected=None):
     if start["status"] != "active":
         raise Blocked("Session is paused")
     case = session.checked_case(start)
-    research = session.hydrate(start, case)
-    if research["batch"] >= len(research["batches"]):
-        raise Blocked("No pending evidence update")
-    payload = prompt(research, case.entries)
-    payload["session"] = {"id": start["session_id"], "scope": start["scope"],
-                          "tasks": {k: {"status": t["status"], "blocked_by": t["blocked_by"]}
-                                    for k, t in session.rows(start).items()},
-                          "reviewed_rejections": start["rejections"], "limitations": start["limitations"]}
+    director = bool(start.get("director_budget"))
+    payload = director_plan.review_snapshot(start, case, session.rows(start)) if director else adaptive_payload(start, case)
+    instructions = director_plan.INSTRUCTIONS if director else planning.instructions_for(case.kind)
     deadline = time.monotonic() + seconds
-    with live_session(configuration(config), deadline, planning.instructions_for(case.kind)) as channel:
+    with live_session(configuration(config), deadline, instructions) as channel:
         raw, binding = live_turn(channel, payload)
     if time.monotonic() >= deadline:
         raise Blocked("Session step deadline exceeded")
@@ -128,9 +125,23 @@ def model_step(path, config, seconds, expected=None):
         if state["session_id"] != start["session_id"]:
             raise Blocked("Session identity changed during model turn")
         current = session.checked_case(state)
+        if director:
+            return session.director_message(state, current, decode(raw), binding)
         return session.accept_message(state, current, session.hydrate(state, current), decode(raw),
                                       "Supervisor response to verified session evidence", binding)
     return session_store.update(path, accept, start["generation"])
+
+
+def adaptive_payload(start, case):
+    research = session.hydrate(start, case)
+    if research["batch"] >= len(research["batches"]):
+        raise Blocked("No pending evidence update")
+    payload = prompt(research, case.entries)
+    payload["session"] = {"id": start["session_id"], "scope": start["scope"],
+                          "tasks": {k: {"status": t["status"], "blocked_by": t["blocked_by"]}
+                                    for k, t in session.rows(start).items()},
+                          "reviewed_rejections": start["rejections"], "limitations": start["limitations"]}
+    return payload
 
 
 def arguments(commands):

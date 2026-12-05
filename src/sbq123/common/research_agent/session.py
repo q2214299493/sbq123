@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from sbq123.common.artifacts.artifact_io import require_sha256, sha256_bytes, sha256_json
 from sbq123.common.evidence.trust import project_document
-from . import planning, session_store, session_tasks
+from . import director_plan, planning, session_store, session_tasks
 from .contracts import Blocked, decode, fields, identifier, string
 from .experimental_evidence import inventory
 from .planning_contract import ids
@@ -78,6 +78,8 @@ def rows(state):
                 if review:
                     h.update(evidence_status=h["status"], status="rejected", rejection=review)
         result[key] = row
+    if state.get("director_budget"):
+        director_plan.annotate(state, result)
     return result
 
 
@@ -112,6 +114,12 @@ def create(path, filename, scope):
                  plan_version=0, history=[], open_questions=[], limitations=[
                      "Synthetic research planning only. Scientific qualification remains with the owning module."],
                  checkpoints=[])
+    if case.director_budget is not None:
+        if case.tasks:
+            raise ValueError("A Director task-plan case starts with the research objective, not preassigned tasks")
+        state["director_budget"] = case.director_budget
+        state["limitations"] = ["Research planning only. Owning modules retain scientific and execution authority."]
+        director_plan.advance_batch(state, case)
     for key, objective in case.tasks.items():
         actual = session_tasks.add(state["tasks"], dict(id=key, objective=objective, method="adaptive_planning",
                                    scope=scope, conditions={}, evidence=[], depends_on=[],
@@ -128,6 +136,8 @@ def inspect(path, version=None):
     if version is None:
         effective = rows(state)
         del state["decisions"]
+        if state.get("director_budget"):
+            state["director_plan"] = director_plan.schedule(effective, state["director_budget"])
         return dict(state, tasks=effective)
     tasks = version_tasks(state, version)
     return {"session_id": state["session_id"], "plan_version": version, "tasks": tasks,
@@ -251,7 +261,8 @@ def accept_message(state, case, research, reply, reason, transport=None):
 
 def extend_case(state, case, filename):
     new = Case(filename)
-    if not new.planning or new.goal != case.goal or new.tasks != case.tasks:
+    if (not new.planning or new.goal != case.goal or new.tasks != case.tasks
+            or new.director_budget != case.director_budget):
         raise ValueError("Case update changes the research goal or initial tasks")
     if case.kind == "scoped_research" and (new.kind != case.kind or new.question != case.question):
         raise ValueError("Case update changes the scoped research question")
@@ -279,6 +290,8 @@ def extend_case(state, case, filename):
     validate_refs(state, new, state["read_order"])
     state["case"] = case_ref(new)
     state["case_history"].append(state["case"])
+    if state.get("director_budget"):
+        director_plan.advance_batch(state, new)
 
 
 def registry_observation(task, params):
@@ -366,9 +379,109 @@ def verify_execution(task, key):
             raise Blocked("Execution observation no longer matches checkpoint")
 
 
-def task_command(state, op, args, case):
+def director_message(state, case, reply, transport=None):
+    if not isinstance(reply, dict):
+        raise ValueError("Expected a Director message")
+    before = rows(state)
+    if reply.get("type") == "task_plan":
+        reason, created = director_plan.proposal(state, case, reply, lambda refs: validate_refs(state, case, refs))
+        refs = {ref for key in created for ref in task_evidence(state, key)}
+        outcome = {"created": created}
+    elif reply.get("type") == "request":
+        from .contracts import message
+        message(reply)
+        if reply["tool"] == "list":
+            return {"ids": sorted(state["evidence"])}
+        key = reply["arguments"]["id"]
+        if key in state["evidence"]:
+            validate_refs(state, case, [key])
+            return {"observed": key}
+        batches = case.planning["batches"]
+        visible = batches[state["batch"]] if state["batch"] < len(batches) else ()
+        observation = case.execute(reply, visible)
+        director_plan.register_observation(state, case, key, observation)
+        reason, refs, outcome = "Read registered evidence", {key}, {"observed": key}
+    else:
+        raise ValueError("Expected a Director task plan or registered evidence read")
+    revision(state, before, reason, {ref: state["evidence"][ref] for ref in sorted(refs)})
+    checked = director_plan.schedule(rows(state), state["director_budget"])
+    if reply["type"] == "request" or outcome["created"]:
+        state["checkpoints"].append({"action": reply["type"], "result": outcome, "reason": reason,
+                                     "response_sha256": sha256_json(reply), "transport": transport})
+    return dict(outcome, **checked)
+
+
+def verify_director_prerequisites(state, case, key):
+    tasks = state["tasks"]
+    unverified, visited, refs = list(tasks[key]["depends_on"]), set(), set()
+    while unverified:
+        dep = unverified.pop()
+        if dep in visited:
+            continue
+        visited.add(dep)
+        task = tasks[dep]
+        refs.update(task_evidence(state, dep))
+        if "director" in task:
+            if "validated_outputs" not in task:
+                raise Blocked("A planned prerequisite lacks validated outputs: " + dep)
+            director_plan.output_binding(state["session_id"], task, dep, task["validated_outputs"])
+        unverified.extend(task["depends_on"])
+    validate_refs(state, case, refs)
+
+
+def start_director_task(state, case, task, key, target):
+    row = rows(state)[key]
+    if row["status"] != "ready":
+        raise Blocked("Planned task has unmet inputs, dependencies or authorization")
+    if target == "running":
+        verify_director_prerequisites(state, case, key)
+        wave = director_plan.schedule(rows(state), state["director_budget"])["parallel_now"]
+        if key not in wave:
+            raise Blocked("Planned task exceeds the current local resource wave")
+        if task["phase"] in ("proposed", "blocked", "awaiting_approval"):
+            session_tasks.transition(state["tasks"], key, "ready", None)
+
+
+def reconcile_task(state, task, key, args):
+    expected = ("outputs",) if "director" in task and "outputs" in args else ()
+    fields(args, "task", "observation", *expected)
+    if task["phase"] != "running":
+        raise ValueError("Reconciliation requires running work")
+    obs = execution_observation(task, key, args["observation"])
+    if "director" in task and obs["status"] == "finished":
+        if "outputs" not in args:
+            raise Blocked("Finished execution needs the expected planned outputs")
+        task["validated_outputs"] = director_plan.output_binding(state["session_id"], task, key, args["outputs"])
+    elif expected:
+        raise ValueError("Outputs are accepted only with a finished observation")
+    else:
+        task.pop("validated_outputs", None)
+    task.update(execution=obs, reconciliation_required=obs["status"] == "unknown")
+
+
+def transition_task(state, case, task, key, args, reason):
+    fields(args, "task", "to", "calculation_id")
+    verify_execution(task, key)
+    target = args["to"]
+    if "director" in task:
+        if args["calculation_id"] is not None:
+            raise Blocked("A planning task cannot bind or launch a calculation")
+        if target in ("ready", "running"):
+            start_director_task(state, case, task, key, target)
+        if target == "completed":
+            if "validated_outputs" not in task:
+                raise Blocked("Completion requires validated planned outputs")
+            director_plan.output_binding(state["session_id"], task, key, task["validated_outputs"])
+    session_tasks.transition(state["tasks"], key, target, args["calculation_id"])
+    if "director" in task and target == "failed":
+        task["failure_reason"] = string(reason)
+
+
+def task_command(state, op, args, case, reason=None):
     tasks = state["tasks"]
     if op == "add-task":
+        if state.get("director_budget"):
+            raise Blocked("Use the Director task-plan message for this session")
         return session_tasks.add(tasks, args, state["evidence"], case.planning["requirements"])
     key = identifier(args.get("task"))
     if key not in tasks:
@@ -378,9 +491,7 @@ def task_command(state, op, args, case):
         fields(args, "task", "depends_on")
         session_tasks.dependencies(tasks, key, args["depends_on"])
     elif op == "transition":
-        fields(args, "task", "to", "calculation_id")
-        verify_execution(task, key)
-        session_tasks.transition(tasks, key, args["to"], args["calculation_id"])
+        transition_task(state, case, task, key, args, reason)
     elif op == "supersede":
         fields(args, "task", "replacement")
         replacement = identifier(args["replacement"])
@@ -388,11 +499,7 @@ def task_command(state, op, args, case):
             raise ValueError("Unknown replacement")
         session_tasks.supersede(tasks, key, replacement)
     elif op == "reconcile":
-        fields(args, "task", "observation")
-        if task["phase"] != "running":
-            raise ValueError("Reconciliation requires running work")
-        obs = execution_observation(task, key, args["observation"])
-        task.update(execution=obs, reconciliation_required=obs["status"] == "unknown")
+        reconcile_task(state, task, key, args)
     elif op == "reject-hypothesis":
         fields(args, "task", "hypothesis", "reviewer", "reason", "evidence")
         hid = identifier(args["hypothesis"])

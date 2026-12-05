@@ -43,7 +43,7 @@ def validate_graph(tasks):
         if not set(task["depends_on"]) <= tasks.keys():
             raise ValueError("Unknown dependency")
     try:
-        tuple(TopologicalSorter({key: t["depends_on"] for key, t in tasks.items()}).static_order())
+        return tuple(TopologicalSorter({key: t["depends_on"] for key, t in tasks.items()}).static_order())
     except CycleError as exc:
         raise ValueError("Research tasks would form a dependency cycle") from exc
 

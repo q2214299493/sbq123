@@ -32,7 +32,13 @@ class Case:
         scoped = self.kind == SCOPED
         optional = (["planning"] if adaptive else []) + (["question"] if scoped else [])
         experimental = scoped and isinstance(case, dict) and "experiment" in case
-        fields(case, "kind", "goal", "tasks", "evidence", *optional, *(["experiment"] if experimental else []))
+        director = scoped and "director_budget" in case
+        fields(case, "kind", "goal", "tasks", "evidence", *optional,
+               *(["experiment"] if experimental else []), *(["director_budget"] if director else []))
+        self.director_budget = None
+        if director:
+            from .director_plan import budget
+            self.director_budget = budget(case["director_budget"])
         self.experiment = case.get("experiment")
         if experimental:
             fields(self.experiment, "specimen", "inventory")
@@ -42,7 +48,7 @@ class Case:
             raise ValueError("Expected a synthetic case or adaptive scoped research")
         self.question = string(case["question"]) if scoped else None
         self.goal = string(case["goal"])
-        if not isinstance(case["tasks"], dict) or not 1 <= len(case["tasks"]) <= 64:
+        if not isinstance(case["tasks"], dict) or not (0 if director else 1) <= len(case["tasks"]) <= 64:
             raise ValueError("Invalid task catalog")
         self.tasks = {identifier(k): string(v) for k, v in case["tasks"].items()}
         if not isinstance(case["evidence"], dict) or not (0 if adaptive else 1) <= len(case["evidence"]) <= 64:
