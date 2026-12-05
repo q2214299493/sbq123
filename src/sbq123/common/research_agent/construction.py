@@ -30,6 +30,7 @@ Use {"action":"build-defect","bulk":"bulk catalog ID","basis":["read bulk and de
 only for an assigned one-vacancy description with an explicit parent and numbered distance constraints.
 Compare at least two plausible surfaces or terminations if supported. Keep indexing convention uncertainty explicit.
 An optional adsorb action takes only candidate ID and needs an assigned exact placement recipe.
+An exploratory recipe can contain one or several supported independent geometries. Its return is unapproved.
 Conclude {"action":"propose","comparison":{"exact generated candidate ID":"trade-off",...},
 "hypotheses":["..."],"questions":["..."]}. Empty comparison is valid only when construction is unsupported.
 Do not claim stability or activity. In critic phase return {"action":"critique","assumption":"...",
@@ -316,7 +317,7 @@ def act(msg, doc, seen, snapshot, out, candidates, cache):
         return build_defect(msg, doc, seen, snapshot, out, candidates, cache)
     fields(msg, "action", "candidate")
     if msg["action"] != "adsorb" or not doc["recipe"]["placement"]:
-        raise ValueError("Missing exact reviewed AdsMind placement assignment")
+        raise ValueError("Missing exact AdsMind placement assignment")
     row = candidates[identifier(msg["candidate"])]
     if row.get("structure_type") in ("bulk", "vacancy"):
         raise Blocked("AdsMind placement requires a reviewed slab")

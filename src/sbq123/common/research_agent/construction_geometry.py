@@ -349,6 +349,8 @@ def placement_rows(root, result_path):
         raise Blocked("Incomplete AdsMind placement result")
     for row in rows.values():
         source_bytes(root, row)
+        for artifact in row.get("formats", {}).values():
+            source_bytes(root, artifact)
     return rows
 
 
@@ -397,4 +399,9 @@ def reviewed_adsorption(assignment, snapshot, out, candidate):
             # Only this invocation can own the directory it created exclusively.
             if not published:
                 rmtree(folder)
-    return {k: dict(row, path=folder.name + "/" + row["path"]) for k, row in rows.items()}
+    for row in rows.values():
+        row["path"] = folder.name + "/" + row["path"]
+        if "formats" in row:
+            row["formats"] = {kind: dict(ref, path=folder.name+"/"+ref["path"])
+                              for kind,ref in row["formats"].items()}
+    return rows

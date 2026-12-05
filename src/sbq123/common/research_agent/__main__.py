@@ -17,6 +17,9 @@ def main():
     session_commands.arguments(commands)
     atomistic.arguments(commands)
     atomistic.arguments(commands, "construct-atomistic")
+    exploration = commands.add_parser("explore-adsorption", help="Build unapproved starting geometries from a bound AdsMind plan")
+    exploration.add_argument("--manifest", required=True, type=Path)
+    exploration.add_argument("--out", required=True, type=Path)
     structure_assessment.arguments(commands)
     atomistic_qualification.arguments(commands)
     characterization.arguments(commands)
@@ -41,6 +44,10 @@ def main():
             action.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "explore-adsorption":
+            from .exploratory_adsorption import explore
+            explore(args.manifest, args.out)
+            return 0
         if args.command == "recover-structure":
             return structure_recovery.cli(args)
         if args.command == "characterize":

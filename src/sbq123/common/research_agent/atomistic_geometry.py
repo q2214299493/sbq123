@@ -22,6 +22,9 @@ def generate_from_sources(root, sources, recipe, output):
     # The parent supplies a private snapshot. The model supplies no paths or arguments.
     data = {k: source_bytes(root, ref) for k, ref in sources.items()}
     plan = decode(data[recipe["plan"]])
+    if plan.get("schema") == "sbq123-exploratory-adsorption/1":
+        from .exploratory_adsorption import generate_exploratory
+        return generate_exploratory(sources, data, recipe, plan, output)
     if plan.get("schema") == "sbq123-reviewed-rigid-adsorption/1":
         return reviewed_rigid_geometry(sources, data, recipe, plan, output)
 
