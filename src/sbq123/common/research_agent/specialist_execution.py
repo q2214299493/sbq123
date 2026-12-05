@@ -11,9 +11,9 @@ from jsonschema.exceptions import ValidationError
 from sbq123.common.artifacts.artifact_io import canonical_json, sha256_bytes, sha256_json
 from .contracts import Blocked, decode, fields, identifier, string
 from .planning_contract import assess, ids
-from .tools import bounded_bytes
 
 MAX_MESSAGE = 1024 * 1024
+MAX_SOURCE_BYTES = 256 * 1024
 OPERATIONS = {
     "adsorption": ["compatible clean-slab, adsorbate and molecular reference inputs",
                    "owning module input review and independent execution authorization"],
@@ -80,7 +80,10 @@ def source_bytes(case, observation, name):
     if name not in {ref["file"] for ref in observation.get("sources", [])}:
         raise SpecialistFailure("authorization_rejection", "Source is outside this task's admitted evidence")
     digest = next(ref["sha256"] for ref in observation["sources"] if ref["file"] == name)
-    raw = bounded_bytes(case.source_path(name))
+    with case.source_path(name).open("rb") as source:
+        raw = source.read(MAX_SOURCE_BYTES + 1)
+    if len(raw) > MAX_SOURCE_BYTES:
+        raise SpecialistFailure("resource_exhaustion", "Specialist source exceeds the 256 KiB file limit")
     if sha256_bytes(raw) != digest:
         raise SpecialistFailure("missing_evidence", "Selected source changed after verification")
     return raw
@@ -226,7 +229,7 @@ def failure(packet, category, reason):
 
 
 def validate(packet, response):
-    """Validate a successful worker response and distinguish disposition from acceptance."""
+    """Validate the worker envelope, then return its disposition and any verified data."""
     kind = CAPABILITIES[packet["method"]]
     if not isinstance(response, dict) or response.get("binding") != packet["binding"]:
         raise ValueError("Worker result belongs to a different execution")
@@ -241,14 +244,15 @@ def validate(packet, response):
         fields(response, "binding", "failure", "reason")
         if response["failure"] not in FAILURES:
             raise ValueError("Unknown Specialist failure")
-        raise SpecialistFailure(response["failure"], string(response["reason"]))
+        return response["failure"], string(response["reason"]), None
     fields(response, "binding", "kind", "data")
     if response["kind"] != kind:
         raise ValueError("Specialist result kind differs from the capability")
     data = response["data"]
     validators = {"geometry_review": validate_geometry, "evidence_review": validate_evidence,
                   "atomistic_plan": validate_plan, "kinetic_readiness": validate_kinetics}
-    return validators[kind](packet, data) or (None, None)
+    category, reason = validators[kind](packet, data) or (None, None)
+    return category, reason, data
 
 
 def validate_geometry(packet, data):

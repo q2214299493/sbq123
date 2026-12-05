@@ -31,13 +31,17 @@ a separate invocation still owns an active lease. Command exit code zero
 indicates a completed orchestration request. Per-task failures and readiness are
 in the JSON response and session history. A paused session stops new dispatch.
 An already dispatched read-only operation can finish or be cancelled.
+A state-changing cancellation records a checkpoint with the task and plan
+version. For an active attempt the terminal result records its final phase.
 
 ## Task inputs
 
 Existing plan messages remain valid. New task rows can include an optional
 `inputs` object. A source selector has an admitted evidence ID and the one-based
 index from that observation's source catalog. The host resolves the index and
-copies only the required bytes. It rechecks the sources and inherited outputs
+copies only the required bytes. A selected source is limited to 256 KiB. The
+serialized worker packet, including base64 and JSON overhead, is limited to
+1 MiB. The host rechecks the sources and inherited outputs
 before accepting a result. A mechanism review can also use `focus`, a list of
 case requirement IDs to assess even when they are unresolved. A task's
 `requirements` remain hard prerequisites. Mechanism task data contains
@@ -67,7 +71,10 @@ Invalid or scientifically rejected outputs remain in history. Revised work uses
 a separate task identity where the existing graph requires it.
 
 A managed result keeps separate process, output-validation and scientific
-statuses. Planning output validation has a scoped meaning. Scientific acceptance
+statuses. A valid structured failure envelope records the failure category
+with output validation `NOT_EVALUATED`. A malformed or unbound result records
+`OUTPUT_VALIDATION_FAILED`. A verified scientific rejection retains its
+validated diagnostic report and blocks dependent work. Scientific acceptance
 needs the owning module. The read-only methods currently produce no
 `SCIENTIFIC_VALIDATION_SUCCESS` outcome. Hashes of the typed inline output and
 its declared artifact IDs bind the accepted result. Current prerequisites are

@@ -88,7 +88,9 @@ def compile_cases(source, root):
             atom_symbols = [placement["coordinates"][i - 1]["element"] for i in adsorbate]
             assert atom_symbols == ["C", "O", "O"], atom_symbols
             row["angles"] = [[adsorbate[1], adsorbate[0], adsorbate[2]]]
-        request_sources = {"seed": seed["file"], "substrate": slab["file"]}
+        row["evidence"] = [{"kind": "geometry_hypothesis", "source": "mapping",
+                            "note": "Frozen B2 placement and indexing receipt for the unrelaxed hypothesis."}]
+        request_sources = {"seed": seed["file"], "substrate": slab["file"], "mapping": mapping["file"]}
         source_refs = [seed, slab, mapping]
         good = packet(root, f"{name}-packet", row, request_sources)
         if species == "CH4":
@@ -191,7 +193,10 @@ def replay(source_dir, root):
         assert planned["parallel_now"] == ["mechanism", "parent"]
         wave_one = cli("run", "--timeout-seconds", "30")["result"]
         first = cli("inspect")
-        assert first["tasks"]["ch4_initial"]["attempts"][0]["result"]["failure"]["category"] == "invalid_input"
+        rejected = first["tasks"]["ch4_initial"]["attempts"][0]["result"]
+        assert rejected["failure"]["category"] == "invalid_input"
+        assert rejected["output_validation_status"] == "NOT_EVALUATED"
+        assert not rejected["artifacts"]
         assert first["tasks"]["ch4_adsorption"]["status"] == "blocked"
         assert first["tasks"]["co2_charge"]["phase"] == "completed"
         cli("pause")
@@ -214,6 +219,10 @@ def replay(source_dir, root):
         assert all("attempts" not in rows[key] for key in final["director_plan"]["authorization_pending"])
         assert rows["ch4_neb"]["missing_inputs"] == {"validated_endpoints": "unknown"}
         assert rows["ch4_kinetics"]["attempts"][0]["result"]["data"]["inputs_complete"] is False
+        for species in ("ch4", "co2"):
+            row = rows[species + "_geometry"]
+            mapping = root / f"frozen-{species}-mapping.json"
+            assert row["attempts"][0]["result"]["source_hashes"][mapping.name] == digest(mapping.read_bytes())
         assert all(result["scientific_status"] != "VALIDATED" for row in rows.values()
                    for attempt in row.get("attempts", []) if (result := attempt["result"]))
         phases = {key: row["status"] for key, row in rows.items()}

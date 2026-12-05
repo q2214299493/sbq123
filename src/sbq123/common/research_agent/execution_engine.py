@@ -48,17 +48,33 @@ def input_stamp(state, key):
     }
 
 
+def output_artifacts(key, execution_id, outputs, kind, data):
+    digest = sha256_json(data)
+    artifacts = {}
+    for output in outputs:
+        identity = dict(task_id=key, execution_id=execution_id, output=output, kind=kind, data_sha256=digest)
+        artifacts[output] = dict(identity, sha256=sha256_json(identity))
+    return artifacts
+
+
 def verify_output(state, key):
     task = state["tasks"][key]
     attempt = task["attempts"][-1]
     result = result_of(task)
-    if (not result or result["output_validation_status"] != "OUTPUT_VALIDATION_SUCCESS"
-            or result["failure"] is not None or result["execution_status"] != "EXECUTION_SUCCESS"
-            or result["execution_id"] != attempt["execution_id"]
-            or result["input_fingerprint"] != attempt["input_fingerprint"]
+    if (not isinstance(result, dict) or result.get("output_validation_status") != "OUTPUT_VALIDATION_SUCCESS"
+            or result.get("failure") is not None or result.get("execution_status") != "EXECUTION_SUCCESS"
+            or result.get("task_id") != key or result.get("specialist_id") != task["director"]["role"]
+            or result.get("kind") != specialist.CAPABILITIES[task["identity"]["method"]]
+            or result.get("execution_id") != attempt["execution_id"]
+            or result.get("input_fingerprint") != attempt["input_fingerprint"]
+            or not isinstance(result.get("data"), dict)
             or task["validated_outputs"] != {"authority": AUTHORITY, "sha256": sha256_json(result)}
             or attempt["stamp_sha256"] != sha256_json(input_stamp(state, key))):
         raise Blocked("Specialist output or its scoped inputs no longer match the accepted result")
+    artifacts = output_artifacts(key, attempt["execution_id"], task["director"]["outputs"],
+                                 result["kind"], result["data"])
+    if result.get("artifacts") != artifacts:
+        raise Blocked("Specialist artifact binding no longer matches the accepted result")
 
 
 def build_context(state, case, key, execution_id):
@@ -169,21 +185,24 @@ def claim(state, seconds, capacity, excluded):
 def complete(state, key, attempt, packet=None, response=None, category=None, reason=None):
     task = state["tasks"][key]
     before = session.rows(state)
-    output_valid = False
-    data = None
+    output_status = "NOT_EVALUATED"
+    data = worker_window = None
     kind = specialist.CAPABILITIES[task["identity"]["method"]]
     if attempt["cancel_requested_at"] is not None:
         category, reason = "cancelled", "Cancellation requested for this local Specialist attempt"
+    elif category == "invalid_output":
+        output_status = "OUTPUT_VALIDATION_FAILED"
     elif category is None:
         try:
-            category, reason = specialist.validate(packet, response)
-            output_valid = True
-            data = response["data"]
-        except specialist.SpecialistFailure as exc:
-            category, reason = exc.category, str(exc)
-        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            category, reason, data = specialist.validate(packet, response)
+        except (ValueError, TypeError, AttributeError, KeyError, specialist.SpecialistFailure) as exc:
             category, reason = "invalid_output", str(exc)
-        if output_valid and category is None:
+            output_status = "OUTPUT_VALIDATION_FAILED"
+        else:
+            worker_window = response.get("worker_window")
+            if data is not None:
+                output_status = "OUTPUT_VALIDATION_SUCCESS"
+        if category is None:
             try:
                 session.verify_director_prerequisites(state, session.checked_case(state), key)
                 if sha256_json(input_stamp(state, key)) != attempt["stamp_sha256"]:
@@ -191,12 +210,8 @@ def complete(state, key, attempt, packet=None, response=None, category=None, rea
             except (Blocked, OSError, ValueError) as exc:
                 category, reason = "missing_evidence", str(exc)
     # Bind every declared output ID to the typed, inline result artifact.
-    artifacts = {}
-    if output_valid:
-        for output in task["director"]["outputs"]:
-            identity = {"task_id": key, "execution_id": attempt["execution_id"], "output": output,
-                        "kind": kind, "data_sha256": sha256_json(data)}
-            artifacts[output] = dict(identity, sha256=sha256_json(identity))
+    artifacts = (output_artifacts(key, attempt["execution_id"], task["director"]["outputs"], kind, data)
+                 if data is not None else {})
     retry = category in {"transient_tool_failure", "interrupted"} and len(task["attempts"]) < MAX_ATTEMPTS
     action = "revise_task" if category and specialist.FAILURES[category] == "retry" and not retry else (
         specialist.FAILURES[category] if category else None)
@@ -205,19 +220,18 @@ def complete(state, key, attempt, packet=None, response=None, category=None, rea
     evidence = attempt["evidence"]
     scientific_status = "REJECTED" if category == "scientific_rejection" else "NOT_EVALUATED"
     uncertainty = ["Local review scope only. Scientific acceptance remains with the owning module."]
-    if output_valid and kind == "geometry_review":
+    if data is not None and kind == "geometry_review":
         uncertainty.extend(data["dimensions"]["scientific_uncertainty"])
-    if output_valid and kind == "kinetic_readiness":
+    if data is not None and kind == "kinetic_readiness":
         uncertainty.extend(data["unresolved_fields"])
     result = dict(schema="sbq123-specialist-result/1", task_id=key, execution_id=attempt["execution_id"],
                   specialist_id=attempt["specialist_id"], input_fingerprint=attempt["input_fingerprint"],
                   revision=attempt["revision"], started_at=attempt["started_at"], timestamp=finished_at,
                   evidence=evidence, source_hashes=attempt["source_hashes"], dependencies=attempt["dependencies"],
                   artifacts=artifacts, kind=kind, data=data,
-                  worker_window=response.get("worker_window") if output_valid else None,
+                  worker_window=worker_window,
                   execution_status="EXECUTION_SUCCESS" if response is not None else "EXECUTION_FAILED",
-                  output_validation_status="OUTPUT_VALIDATION_SUCCESS" if output_valid else
-                  ("OUTPUT_VALIDATION_FAILED" if response is not None else "NOT_EVALUATED"),
+                  output_validation_status=output_status,
                   scientific_validation_status="SCIENTIFIC_VALIDATION_REJECTED" if scientific_status == "REJECTED"
                   else "NOT_EVALUATED", scientific_status=scientific_status, uncertainty=uncertainty, failure=failure)
     attempt.update(finished_at=finished_at, result=result)
@@ -233,7 +247,7 @@ def complete(state, key, attempt, packet=None, response=None, category=None, rea
     session.revision(state, before, "Record Specialist attempt: " + (category or "validated output"), evidence,
                      {"execution_id": attempt["execution_id"], "result_sha256": observation["sha256"]})
     state["checkpoints"].append({"action": "specialist_result", "task": key, "execution_id": attempt["execution_id"],
-                                 "sha256": observation["sha256"], "plan_version": state["plan_version"]})
+                                 "sha256": observation["sha256"], "phase": phase, "plan_version": state["plan_version"]})
     return {"task": key, "execution_id": attempt["execution_id"], "phase": task["phase"], "failure": failure}
 
 
@@ -373,10 +387,13 @@ def cancel(state, key):
     attempt = active_attempt(task)
     before = session.rows(state)
     if attempt:
+        outcome = {"task": key, "execution_id": attempt["execution_id"], "status": "cancellation_requested"}
         if attempt["cancel_requested_at"] is None:
             attempt["cancel_requested_at"] = timestamp()
             session.revision(state, before, "Request local Specialist cancellation", {})
-        return {"task": key, "execution_id": attempt["execution_id"], "status": "cancellation_requested"}
+            state["checkpoints"].append({"action": "cancel-local", "task": key, "result": outcome,
+                                         "plan_version": state["plan_version"]})
+        return outcome
     if task["phase"] == "cancelled":
         return {"task": key, "status": "cancelled"}
     if task["phase"] in session_tasks.TERMINAL or task["phase"] == "running":
@@ -385,4 +402,7 @@ def cancel(state, key):
         raise Blocked("Production intentions remain under the owning approval workflow")
     session_tasks.transition(state["tasks"], key, "cancelled", None)
     session.revision(state, before, "Cancel pending local Director task", {})
-    return {"task": key, "status": "cancelled"}
+    outcome = {"task": key, "status": "cancelled"}
+    state["checkpoints"].append({"action": "cancel-local", "task": key, "result": outcome,
+                                 "plan_version": state["plan_version"]})
+    return outcome
