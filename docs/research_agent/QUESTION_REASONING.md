@@ -17,6 +17,22 @@ predecessor. The Director accepts only registered observable IDs and predicted
 observations, and verified Specialist results supply actual outcomes. A
 proposal cannot supply a value, an acceptance status or a new trust record.
 
+When a case declares `propose_observables: true`, it may start with no
+pre-registered observable. The Director can add prospective designs in the
+`observables` array of `hypothesis_review`. Each design gives a scoped
+variable, comparison conditions, method, required controls, and a numerical
+criterion with units and direction. Use a new ID for a changed design.
+Proposed IDs cannot override case requirements or host observations. They
+define how future evidence could discriminate. Their presence supplies no
+measurement or validation credit.
+
+The opted-in inspection reports each active pair with shared, opposed and
+one-sided predictions. It names studies assigned to the opposed predictions
+and separates current proposals, locally ready studies and matched observations.
+A ready analytical packet may support a research task without directly testing
+the proposed observable. Authority to interpret an outcome remains with the
+case-defined scope and its validated evidence.
+
 `session inspect` exposes the current question, ranked investigations,
 counterevidence, supporting references, task and result identities and the
 next decision. Existing session checkpoints retain prior question snapshots.

@@ -100,7 +100,7 @@ def channel(cfg, servers, deadline):
     with tempfile.TemporaryDirectory() as empty:
         args = [cfg["executable"], "app-server", "--stdio"]
         for feature in ("shell_tool", "apps", "plugins", "hooks", "multi_agent", "multi_agent_v2",
-                        "in_app_browser"):
+                        "in_app_browser", "memories"):
             args += ["--disable", feature]
         for name in servers:
             if not name.replace("-", "_").isidentifier():

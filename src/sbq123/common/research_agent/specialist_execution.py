@@ -9,6 +9,7 @@ import time
 from jsonschema.exceptions import ValidationError
 
 from sbq123.common.artifacts.artifact_io import canonical_json, sha256_bytes, sha256_json
+from . import analytical_comparison
 from .contracts import Blocked, decode, fields, identifier, string
 from .planning_contract import assess, ids
 
@@ -29,7 +30,9 @@ CAPABILITIES = {
     "review_geometry": "geometry_review",
     "prepare_atomistic": "atomistic_plan",
     "review_kinetics": "kinetic_readiness",
+    **analytical_comparison.METHODS,
 }
+SOURCE_METHODS = {"review_geometry", "review_kinetics", *analytical_comparison.METHODS}
 FAILURES = {
     "transient_tool_failure": "retry",
     "invalid_input": "revise_task",
@@ -61,6 +64,7 @@ def dispatch_inputs(method, value):
         "compare_mechanisms": ("source", "focus"),
         "prepare_atomistic": ("operation",),
         "review_kinetics": ("source",),
+        **dict.fromkeys(analytical_comparison.METHODS, ("source",)),
     }.get(method, ())
     fields(value, *(key for key in optional if key in value))
     if "source" in value:
@@ -92,7 +96,7 @@ def source_bytes(case, observation, name):
 def selected_source(case, observations, method, inputs):
     selector = inputs.get("source")
     if not selector:
-        if method in {"review_geometry", "review_kinetics"}:
+        if method in SOURCE_METHODS:
             raise SpecialistFailure("missing_evidence", "Declare a source from this task's admitted evidence")
         return None, {}
     if selector["evidence"] not in observations:
@@ -106,6 +110,12 @@ def selected_source(case, observations, method, inputs):
     raw = source_bytes(case, observation, name)
     doc = decode(raw)
     sources = {name: sha256_bytes(raw)}
+    if method in analytical_comparison.METHODS:
+        for entry in analytical_comparison.references(doc):
+            ref = entry["file"]
+            if ref == name or sha256_bytes(source_bytes(case, observation, ref)) != entry["sha256"]:
+                raise SpecialistFailure("missing_evidence", "Analysis reference is not independently bound")
+            sources[ref] = entry["sha256"]
     if method != "review_geometry":
         return doc, sources
     fields(doc, "schema", "row", "sources")
@@ -210,7 +220,8 @@ def execute(packet):
         "kinetic_readiness": lambda: kinetics(packet["source"]),
     }
     try:
-        data = handlers[kind]()
+        data = (analytical_comparison.report(packet, kind) if packet["method"] in analytical_comparison.METHODS
+                else handlers[kind]())
         return {"binding": packet["binding"], "kind": kind, "data": data}
     except SpecialistFailure as exc:
         return failure(packet, exc.category, str(exc))
@@ -249,6 +260,14 @@ def validate(packet, response):
     if response["kind"] != kind:
         raise ValueError("Specialist result kind differs from the capability")
     data = response["data"]
+    if packet["method"] in analytical_comparison.METHODS:
+        try:
+            expected = analytical_comparison.report(packet, kind)
+        except Blocked as exc:
+            raise ValueError("An insufficient packet cannot produce analytical findings") from exc
+        if sha256_json(data) != sha256_json(expected):
+            raise ValueError("Analytical output differs from the source-bound comparison")
+        return None, None, data
     validators = {"geometry_review": validate_geometry, "evidence_review": validate_evidence,
                   "atomistic_plan": validate_plan, "kinetic_readiness": validate_kinetics}
     category, reason = validators[kind](packet, data) or (None, None)

@@ -14,6 +14,8 @@ METHODS = {
     "prepare_atomistic": ("atomistic_strategy", False),
     "calculate_atomistic": ("atomistic_strategy", True),
     "review_kinetics": ("kinetics_discovery", False),
+    "analyze_evidence": ("mechanism_literature", False),
+    "analyze_kinetics": ("kinetics_discovery", False),
     "calculate_kinetics": ("kinetics_discovery", True),
 }
 TASK_FIELDS = ("id", "objective", "method", "role", "depends_on", "evidence", "requirements",
@@ -194,6 +196,9 @@ def missing_inputs(state, task):
 def readiness(state, row):
     row["missing_inputs"] = missing_inputs(state, row)
     row["authorization_required"] = METHODS[row["identity"]["method"]][1]
+    if row["identity"]["method"] in specialist_execution.analytical_comparison.METHODS:
+        if "source" not in row["director"].get("inputs", {}):
+            row["missing_inputs"]["specialist_source"] = "unknown"
     if row["phase"] in session_tasks.TERMINAL | {"running"}:
         return
     if row["authorization_required"]:
@@ -266,10 +271,14 @@ def review_snapshot(state, case, task_rows, observations):
                            for index, item in enumerate(obs.get("sources", []), 1)] for obs in observations}
     return dict(objective=case.goal, question=case.question, scope=state["scope"],
                 execution_inputs={"review_geometry": ["source"], "review_kinetics": ["source"],
+                                  "analyze_evidence": ["source"], "analyze_kinetics": ["source"],
                                   "review_evidence": ["source", "focus"], "compare_mechanisms": ["source", "focus"],
                                   "prepare_atomistic": ["operation"],
                                   "source_selector": {"evidence": "evidence ID", "artifact": "one-based source catalog index"},
-                                  "operations": sorted(specialist_execution.OPERATIONS)},
+                                  "operations": sorted(specialist_execution.OPERATIONS),
+                                  "typed_analysis": "analyze_evidence or analyze_kinetics needs an admitted comparison packet. "
+                                  "review_evidence checks registered findings; it does not write numerical analyses.",
+                                  },
                 sources=sources,
                 methods=METHODS, task_fields=TASK_FIELDS, budget=state["director_budget"],
                 requirements=case.planning["requirements"], assessed=state["assessed"],

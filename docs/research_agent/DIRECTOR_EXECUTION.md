@@ -54,7 +54,27 @@ feedback with its uncertainty, failure category and recovery action.
 | `prepare_atomistic` | Atomistic Strategy | A planning checklist built from a direct validated geometry review. Operations are `adsorption`, `activation`, `transition_state` and `charge_transfer`. |
 | `review_evidence`, `compare_mechanisms` | Mechanism and Literature | The existing scoped assessment of findings, with optional admitted `{"records": [...]}` literature validated against the retrieval whitelist. |
 | `review_kinetics` | Kinetics and Discovery | The existing reaction-intake report for `kinetic_handoff`. Missing data can produce a valid, explicitly limited readiness report. |
+| `analyze_evidence` | Mechanism and Literature | A source-selected `sbq123-comparison/1` packet of compatible reported measurements or estimates. |
+| `analyze_kinetics` | Kinetics and Discovery | A source-selected `sbq123-comparison/1` packet containing like-unit, like-basis rate comparisons. |
 | `calculate_atomistic`, `calculate_kinetics` | Owning Specialist | Production intentions remain `awaiting_approval`. Owning modules and their gates retain execution authority. |
+
+The two analysis methods claim only the arithmetic comparisons declared in the
+admitted packet. Each packet gives the expected Specialist result kind, study
+context, exact referenced source files and SHA-256 values, locators, operations,
+and scientific limitations. Each operand gives its value, unit, reported basis,
+one-based reference index and standard uncertainty or null. Ratios require a
+nonzero divisor. Rate comparisons require compatible rate units, a nonnegative
+numerator and a positive reference rate. Uncertainty remains unavailable when
+the operands or their correlation are missing. The host recomputes the result
+before accepting the handoff. An absent packet blocks dispatch, and incompatible
+inputs fail without validated outputs.
+
+The typed packet, source identity and calculated findings delimit the result.
+Task objectives and named outputs can describe broader future work. The method
+does not perform isotope signal calibration, model fitting, open-ended literature
+synthesis or scientific qualification. Existing `review_evidence` checks
+admitted registered findings and can report an empty assessment. It cannot
+substitute for a numerical comparison or a qualified scientific result.
 
 ## Persistence and recovery
 

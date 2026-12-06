@@ -1,4 +1,5 @@
 """Question-scoped competition in the existing Research Session decision map."""
+from itertools import combinations
 from math import isfinite
 
 from sbq123.common.artifacts.artifact_io import require_sha256, sha256_json
@@ -20,6 +21,10 @@ hypotheses that predict its observable. See execution_inputs for Specialist inpu
 For an evidence review, inputs.focus is an array of requirement IDs. For an external
 request, give empty inputs and never use the request as an executable dependency.
 Observations, decisions, versions and authority are host-owned.
+If reasoning_case.propose_observables is true, declare new observable designs in a top-level
+"observables" array on hypothesis_review. Use all observable_fields and exact format in
+observable_design. Examples and measurements in the designs are prospective. Reuse an ID only
+if its definition is unchanged. Use a new ID for a different method, control or contrast.
 Use a new ID and replaces to revise an identity. Do not infer mechanism from coordinates.
 Null investigate selects the highest-ranked ready local test. A named production test
 only adds an awaiting-approval intention. External routes are requests, not executable tools.
@@ -33,18 +38,41 @@ OUTCOMES = ("met", "unmet")
 COST = ("low", "medium", "high")
 ROUTES = {
     "geometry_review": "review_geometry", "evidence_review": "review_evidence", "kinetic_intake": "review_kinetics",
+    "evidence_analysis": "analyze_evidence", "kinetic_analysis": "analyze_kinetics",
     "adsorption": "calculate_atomistic", "transition_state": "calculate_atomistic",
     "charge_transfer": "calculate_atomistic", "mkm": "calculate_kinetics", "kmc": "calculate_kinetics",
     "literature_retrieval": None, "characterization": None, "experimental_measurement": None,
 }
 METRICS = ("minimum_adsorbate_lattice_A", "single_declared_angle_deg")
+OBSERVABLE_FIELDS = ("id", "scope", "variable", "contrast", "method", "controls", "criterion")
+
+
+def observable_design(row):
+    fields(row, *OBSERVABLE_FIELDS)
+    identifier(row["id"])
+    if row["scope"] not in SCOPES:
+        raise ValueError("Unknown observable scope")
+    for name in ("variable", "contrast", "method"):
+        string(row[name])
+    if not 1 <= len(strings(row["controls"])) <= 8:
+        raise ValueError("State one to eight scientific controls")
+    criterion = fields(row["criterion"], "comparison", "threshold", "unit")
+    if (criterion["comparison"] not in ("at_most", "at_least")
+            or type(criterion["threshold"]) not in (int, float)
+            or not -1e100 <= criterion["threshold"] <= 1e100):
+        raise ValueError("Declare a bounded numerical comparison criterion")
+    string(criterion["unit"])
+    return row
 
 
 def manifest(spec, requirements):
-    fields(spec, "question_id", "observables")
+    fields(spec, "question_id", "observables", *(["propose_observables"] if "propose_observables" in spec else []))
     identifier(spec["question_id"])
+    proposals = spec.get("propose_observables", False)
+    if type(proposals) is not bool:
+        raise ValueError("Expected a Boolean observable design option")
     catalog = spec["observables"]
-    if not isinstance(catalog, dict) or not 1 <= len(catalog) <= 32 or not catalog.keys() <= requirements.keys():
+    if not isinstance(catalog, dict) or not int(not proposals) <= len(catalog) <= 32 or not catalog.keys() <= requirements.keys():
         raise ValueError("Reasoning observables must use case requirement IDs")
     for rule in catalog.values():
         fields(rule, "scope", "description", "measurement")
@@ -67,11 +95,41 @@ def manifest(spec, requirements):
 def contract():
     return {"hypothesis_fields": HYPOTHESIS_FIELDS, "investigation_fields": STUDY_FIELDS,
             "scopes": SCOPES, "routes": ROUTES, "predictions": "Map observable IDs to met or unmet",
-            "cost": list(COST), "replaces": "Prior ID or null", "inputs": "Existing Specialist method inputs"}
+            "cost": list(COST), "replaces": "Prior ID or null", "inputs": "Existing Specialist method inputs",
+            "observable_fields": OBSERVABLE_FIELDS, "observable_design": {
+                "scope": "Same scope as a hypothesis if this is its necessary prediction",
+                "variable": "Measurable quantity", "contrast": "Conditions and comparator",
+                "method": "How the measurement would be made", "controls": "Array of one to eight strings",
+                "criterion": {"comparison": "at_most or at_least", "threshold": "finite number", "unit": "unit string"},
+            }}
 
 
 def key(state):
     return "question/" + state["research_question"]
+
+
+def observable_catalog(case, proposed):
+    owned = case.reasoning["observables"]
+    return {**owned, **{
+        name: {"scope": item["scope"], "description": item["variable"], "measurement": None, "design": item}
+        for name, item in proposed.items()
+    }}
+
+
+def admit_observables(case, reply, saved):
+    designs = dict(saved.get("observable_designs", {}))
+    seen = set()
+    for row in bounded_rows(reply.get("observables", []), 16):
+        design = observable_design(row)
+        name = design["id"]
+        if (name in seen or name in case.planning["requirements"] or
+                (name in designs and designs[name] != design)):
+            raise Blocked("A changed observable design requires a new identity")
+        designs[name] = design
+        seen.add(name)
+    if len(designs) + len(case.reasoning["observables"]) > 32:
+        raise ValueError("Question observable budget exceeded")
+    return designs
 
 
 def bounded_rows(value, maximum):
@@ -104,7 +162,7 @@ def admit_hypothesis(row, spec):
     return row
 
 
-def admit_study(row, state, case, hypotheses):
+def admit_study(row, state, case, hypotheses, catalog):
     fields(row, *STUDY_FIELDS)
     identifier(row["id"])
     string(row["objective"])
@@ -117,7 +175,7 @@ def admit_study(row, state, case, hypotheses):
     if row["route"] not in ROUTES or row["cost"] not in COST:
         raise ValueError("Unknown investigation route or qualitative cost")
     method = ROUTES[row["route"]]
-    rule = case.reasoning["observables"][observable]
+    rule = catalog[observable]
     if method == "review_geometry" and rule["measurement"] is None:
         raise ValueError("Geometry review requires a case-defined measurement")
     inputs = specialist_execution.dispatch_inputs(method, row["inputs"])
@@ -157,18 +215,24 @@ def immutable_proposals(existing, proposals, limit):
 
 
 def admit(state, case, reply, verify_refs):
-    fields(reply, "type", "reason", "hypotheses", "investigations")
+    proposed = case.reasoning.get("propose_observables")
+    fields(reply, "type", "reason", "hypotheses", "investigations",
+           *(["observables"] if proposed and "observables" in reply else []))
     reason = string(reply["reason"])
     saved = state["decisions"].get(key(state), {})
+    designs = admit_observables(case, reply, saved) if proposed else {}
+    catalog = observable_catalog(case, designs)
     hypotheses = immutable_proposals(saved.get("hypotheses", {}), [
-        admit_hypothesis(row, case.reasoning) for row in bounded_rows(reply["hypotheses"], 16)], 24)
+        admit_hypothesis(row, {"observables": catalog}) for row in bounded_rows(reply["hypotheses"], 16)], 24)
     if not hypotheses:
         raise ValueError("Register at least one hypothesis")
     studies = immutable_proposals(saved.get("investigations", {}), [
-        admit_study(row, state, case, hypotheses) for row in bounded_rows(reply["investigations"], 24)], 32)
+        admit_study(row, state, case, hypotheses, catalog) for row in bounded_rows(reply["investigations"], 24)], 32)
     verify_refs({ref for study in studies.values() for ref in study["evidence"]})
     validate_study_graph(state["tasks"], studies, saved.get("investigations", {}))
     state["decisions"][key(state)] = dict(saved, hypotheses=hypotheses, investigations=studies)
+    if proposed:
+        state["decisions"][key(state)]["observable_designs"] = designs
     return reason
 
 
@@ -224,8 +288,7 @@ def reference(source, digest, value, authority, **details):
     return dict(source=source, sha256=digest, value=value, authority=authority, **details)
 
 
-def registered_observations(state, case, verify_ref):
-    catalog = case.reasoning["observables"]
+def registered_observations(state, case, verify_ref, catalog):
     observations = {name: [] for name in catalog}
     stale = {}
     for source in state["read_order"]:
@@ -247,7 +310,8 @@ def registered_observations(state, case, verify_ref):
             doc, digest = result
             fields(doc, "schema", "question_id", "observable", "value")
             if (digest != state["evidence"][source] or doc["schema"] != "sbq123-hypothesis-observation/1"
-                    or doc["question_id"] != case.reasoning["question_id"] or doc["observable"] not in catalog
+                    or doc["question_id"] != case.reasoning["question_id"]
+                    or doc["observable"] not in case.reasoning["observables"]
                     or doc["value"] not in OUTCOMES):
                 raise Blocked("Pinned project observation does not match this question")
             observations[doc["observable"]].append(reference(source, digest, doc["value"], "independent_review"))
@@ -267,7 +331,7 @@ def measured_value(data, rule):
     return value
 
 
-def review_attempt(study, task, case, check_task, retired):
+def review_attempt(study, task, catalog, check_task, retired):
     if task is None:
         status = "TEST_SUPERSEDED" if targets_retired(study["targets"], retired) else "TEST_PROPOSED"
         return {"status": status}
@@ -289,7 +353,7 @@ def review_attempt(study, task, case, check_task, retired):
         return dict(info, status="TEST_STALE", reason=str(exc))
     result = attempts[-1]["result"]
     info.update(status="TEST_EXECUTED", sha256=task["validated_outputs"]["sha256"])
-    measure = case.reasoning["observables"][study["observable"]]["measurement"]
+    measure = catalog[study["observable"]]["measurement"]
     if (study["route"] != "geometry_review" or result["kind"] != "geometry_review" or measure is None
             or result["data"]["disposition"] != "recommended_for_review"):
         return info
@@ -359,19 +423,21 @@ def assess_hypothesis(definition, catalog, observations, previous, affected, suc
     return dict(result, version=last + int(changed))
 
 
-def compare_study(study, hypotheses, tests, state, case, stale, successor, invalid_dependencies):
+def compare_study(study, hypotheses, tests, state, catalog, stale, successor, invalid_dependencies):
     name = study["observable"]
     targets = [item for item in study["targets"] if hypotheses[item]["status"] not in ("falsified", "superseded")]
     predictions = {item: hypotheses[item]["predictions"][name] for item in study["targets"]}
-    pairs = [[a, b] for index, a in enumerate(targets) for b in targets[index + 1:]
+    pairs = [[a, b] for a, b in combinations(targets, 2)
              if predictions[a] != predictions[b]]
     method = ROUTES[study["route"]]
+    if "design" in catalog[name] and method in {"review_evidence", "review_kinetics"}:
+        pairs = []
     issues = [ref for ref in study["evidence"] if ref in stale or ref in state["evidence_issues"]]
     blockers = [req for req in study["requires"] if state["assessed"].get(req, {}).get("status") != "met"]
     dependencies = [dep for dep in study["depends_on"]
                     if dep in invalid_dependencies or tests.get(dep, {}).get("status") == "TEST_STALE"]
     available = bool(targets and not successor and not issues and not blockers and not dependencies)
-    if method in ("review_geometry", "review_kinetics") and "source" not in study["inputs"]:
+    if method in specialist_execution.SOURCE_METHODS and "source" not in study["inputs"]:
         blockers.append("missing_specialist_source")
         available = False
     production = method is not None and director_plan.METHODS[method][1]
@@ -385,7 +451,7 @@ def compare_study(study, hypotheses, tests, state, case, stale, successor, inval
     proposal_available = available and unexecuted
     ready = proposal_available and not production and method is not None and study["id"] not in state["tasks"]
     return dict(study, predictions=predictions, relevant_hypotheses=targets, discriminating_pairs=pairs,
-                claim_being_tested=case.reasoning["observables"][name]["description"],
+                claim_being_tested=catalog[name]["description"],
                 alternatives={target: [other for other in targets if other != target] for target in targets},
                 falsification_criteria={target: ("unmet" if predictions[target] == "met" else "met")
                     for target in targets if name in hypotheses[target]["falsification_conditions"]},
@@ -475,31 +541,60 @@ def invalid_prerequisites(studies, tasks, check_task):
     return invalid
 
 
+def pairwise_coverage(hypotheses, ranking):
+    live = {name: row["predictions"] for name, row in hypotheses.items()
+            if row["status"] not in ("superseded", "falsified")}
+    proposed = {}
+    for study in ranking:
+        for pair in study["discriminating_pairs"]:
+            proposed.setdefault(tuple(sorted(pair)), []).append(study)
+    rows = []
+    for left, right in combinations(sorted(live), 2):
+        a, b = live[left], live[right]
+        common = sorted(a.keys() & b.keys())
+        opposed = {k: {left: a[k], right: b[k]} for k in common if a[k] != b[k]}
+        matches = proposed.get((left, right), [])
+        rows.append({"hypotheses": [left, right], "shared": {k: a[k] for k in common if a[k] == b[k]},
+                     "opposed": opposed, "one_sided": {left: sorted(a.keys() - b.keys()),
+                                                        right: sorted(b.keys() - a.keys())},
+                     "investigations": [row["id"] for row in matches],
+                     "current_proposals": [row["id"] for row in matches if row["proposal_available"]],
+                     "ready_local": [row["id"] for row in matches if row["ready"]],
+                     "matched_observations": [row["id"] for row in matches if "observation" in row["test"]]})
+    return rows
+
+
 def snapshot(state, case, verify_ref, check_task):
     saved = state["decisions"].get(key(state))
     if not saved:
         return {"question_id": state["research_question"], "hypotheses": {}, "ranking": [],
                 "decision": {"action": "propose_hypotheses"}}
-    observations, stale = registered_observations(state, case, verify_ref)
+    catalog = observable_catalog(case, saved.get("observable_designs", {}))
+    observations, stale = registered_observations(state, case, verify_ref, catalog)
     definitions, studies = saved["hypotheses"], saved["investigations"]
     successors = {h["replaces"]: name for name, h in definitions.items() if h["replaces"]}
     retired = set(successors)
-    tests = {name: review_attempt(study, state["tasks"].get(name), case, check_task, retired)
+    tests = {name: review_attempt(study, state["tasks"].get(name), catalog, check_task, retired)
              for name, study in sorted(studies.items())}
     for name, test in tests.items():
         if "observation" in test:
             observations[studies[name]["observable"]].append(test["observation"])
     prior = saved.get("current", {}).get("hypotheses", {})
-    hypotheses = {name: assess_hypothesis(definition, case.reasoning["observables"], observations, prior.get(name, {}),
+    hypotheses = {name: assess_hypothesis(definition, catalog, observations, prior.get(name, {}),
                     sorted(study["id"] for study in studies.values()
                            if name in study["targets"] and study["id"] in state["tasks"]), successors.get(name))
                   for name, definition in definitions.items()}
     superseded = {study["replaces"]: name for name, study in studies.items() if study["replaces"]}
     invalid = invalid_prerequisites(studies, state["tasks"], check_task)
-    ranking = sorted((compare_study(study, hypotheses, tests, state, case, stale, superseded.get(name), invalid)
+    ranking = sorted((compare_study(study, hypotheses, tests, state, catalog, stale, superseded.get(name), invalid)
                       for name, study in studies.items()), key=rank)
-    return {"question_id": state["research_question"], "hypotheses": hypotheses, "ranking": ranking,
+    view = {"question_id": state["research_question"], "hypotheses": hypotheses, "ranking": ranking,
             "observations": observations, "stale_evidence": stale, "decision": select_next(ranking, hypotheses, tests, stale)}
+    if case.reasoning.get("propose_observables"):
+        pairs = pairwise_coverage(hypotheses, ranking)
+        view.update(observable_designs=saved.get("observable_designs", {}), hypothesis_pairs=pairs,
+                    all_active_pairs_have_a_study=bool(pairs) and all(pair["investigations"] for pair in pairs))
+    return view
 
 
 def generate(state, view, requested):
